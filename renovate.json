@@ -27,6 +27,12 @@
       "matchPackageNames": ["github.com/anthropics/anthropic-sdk-go"],
       "matchUpdateTypes": ["major"],
       "enabled": false
+    },
+    {
+      "description": "modernc.org/sqlite (which reads OpenCode's session database) must run with exactly the modernc.org/libc its own go.mod names: see 'Fragile modernc.org/libc dependency' in sqlite's package docs and cznic/sqlite#177. Never update libc on its own; a sqlite update brings the libc it needs.",
+      "matchManagers": ["gomod"],
+      "matchPackageNames": ["modernc.org/libc"],
+      "enabled": false
     }
   ]
 }
