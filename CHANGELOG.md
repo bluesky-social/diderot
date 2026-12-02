@@ -1,5 +1,14 @@
 # Changelog
 
+## [1.2.1](https://github.com/bluesky-social/diderot/compare/v1.2.0...v1.2.1) (2026-12-02)
+
+
+### Bug Fixes
+
+* **deps:** pin modernc.org/libc to the version sqlite requires ([#27](https://github.com/bluesky-social/diderot/issues/27)) ([d2957bc](https://github.com/bluesky-social/diderot/commit/d2957bcd82f3b5a983be3ee31a3b88062ac6f6e0))
+* **deps:** update docker.io/library/golang:1.27.4-bookworm docker digest to ce59b41 ([#14](https://github.com/bluesky-social/diderot/issues/14)) ([1f63e95](https://github.com/bluesky-social/diderot/commit/1f63e95288c17f5b933acc0a18452e4830e3ee76))
+* **deps:** update go dependencies ([#25](https://github.com/bluesky-social/diderot/issues/25)) ([e80b5b3](https://github.com/bluesky-social/diderot/commit/e80b5b347b96712216fd5d8ecd704af05b1ef70d))
+
 ## [1.2.0](https://github.com/bluesky-social/diderot/compare/v1.1.0...v1.2.0) (2026-11-26)
 
 
