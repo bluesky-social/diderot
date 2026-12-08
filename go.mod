@@ -1,6 +1,6 @@
 module github.com/bluesky-social/diderot
 
-go 1.27.4
+go 1.27.5
 
 require (
 	ariga.io/atlas-go-sdk v0.7.2
