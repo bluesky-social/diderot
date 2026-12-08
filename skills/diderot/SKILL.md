@@ -1,6 +1,7 @@
 ---
 name: diderot
-description: Search your organization's corpus through Diderot: Slack, agent session summaries, Notion, Linear, Zendesk support tickets, and Markdown documents. Use it for engineering decisions ("what did we decide on X"), history ("how did we fix Z last time", "what's been happening with Y"), docs and runbooks, tickets, support reports, and team sentiment. ALSO use it whenever the user pastes a Slack archive URL (matching `https://[a-z0-9-]+\.slack\.com/archives/`) or refers to a Slack thread or channel ("this slack thread", "in #channel-name"): pass a message permalink to `retrieve`, read a channel's history with `list`, and fetch attachments with `expand` and `attachment`. Never WebFetch a Slack archive URL (auth wall).
+description: >-
+  Search your organization's corpus through Diderot: Slack, agent session summaries, Notion, Linear, Zendesk support tickets, and Markdown documents. Use it for engineering decisions ("what did we decide on X"), history ("how did we fix Z last time", "what's been happening with Y"), docs and runbooks, tickets, support reports, and team sentiment. ALSO use it whenever the user pastes a Slack archive URL (matching `https://[a-z0-9-]+\.slack\.com/archives/`) or refers to a Slack thread or channel ("this slack thread", "in #channel-name"): pass a message permalink to `retrieve`, read a channel's history with `list`, and fetch attachments with `expand` and `attachment`. Never WebFetch a Slack archive URL (auth wall).
 ---
 
 # Diderot

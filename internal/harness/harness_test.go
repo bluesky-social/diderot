@@ -9,6 +9,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"gopkg.in/yaml.v3"
 
 	"github.com/bluesky-social/diderot/skills"
 )
@@ -340,6 +341,24 @@ func TestSkillInstall(t *testing.T) {
 	assert.Equal(t, "updated", change.Action)
 	assert.Equal(t, string(want), read(t, filepath.Join(dir, "SKILL.md")))
 	assert.NoFileExists(t, filepath.Join(dir, "old.md"))
+}
+
+func TestSkillFrontmatterParses(t *testing.T) {
+	data, err := skills.FS.ReadFile("diderot/SKILL.md")
+	require.NoError(t, err)
+
+	rest, ok := strings.CutPrefix(string(data), "---\n")
+	require.True(t, ok, "SKILL.md must open with a frontmatter delimiter")
+	front, _, ok := strings.Cut(rest, "\n---\n")
+	require.True(t, ok, "SKILL.md must close its frontmatter")
+
+	var meta struct {
+		Name        string `yaml:"name"`
+		Description string `yaml:"description"`
+	}
+	require.NoError(t, yaml.Unmarshal([]byte(front), &meta))
+	assert.Equal(t, skills.Name, meta.Name)
+	assert.Contains(t, meta.Description, "Never WebFetch a Slack archive URL")
 }
 
 func TestSkillSymlinkIsLeftAlone(t *testing.T) {
