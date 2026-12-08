@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net"
 	"net/netip"
+	"sync/atomic"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -113,16 +114,55 @@ func preparePrompts(ctx context.Context, pool *pgxpool.Pool, store *settings.Sto
 	logger.Info("prompt release store ready", "embedded_bundle_sha256", embedded.SHA256,
 		"active_release_id", active.ID, "active_bundle_sha256", active.Bundle.SHA256)
 	go promptcatalog.RunWatcher(ctx, releases, active.ID, 10*time.Second, logger.With("component", "prompts"))
-	sourcesPrompt := sources.Infos().PromptList()
+	sourcesPrompt := heldSourcesPrompt(ctx, pool, sources.Infos(), logger.With("component", "prompts"))
 	promptcatalog.SetVariables(func() map[string]string {
 		values := store.PromptValues()
 		org := store.Org().Org
 		values[promptcatalog.VarOrgName], values[promptcatalog.VarOrgDescription] = org.Name, org.Description
-		values[promptcatalog.VarSources] = sourcesPrompt
+		values[promptcatalog.VarSources] = *sourcesPrompt.Load()
 		values[promptcatalog.VarGrafanaDatasources] = grafana()
 		return values
 	})
 	return releases, nil
+}
+
+// heldSourcesInterval is how often the {{SOURCES}} prompt variable is
+// checked against the corpus.
+const heldSourcesInterval = time.Minute
+
+// heldSourcesPrompt returns the {{SOURCES}} prompt variable, kept current
+// until ctx ends: it names only the sources that hold events, because a
+// model told of a source with nothing in it searches there first. Until the
+// first check succeeds, and on an empty corpus, it names every source.
+func heldSourcesPrompt(ctx context.Context, pool *pgxpool.Pool, infos source.Infos, logger *slog.Logger) *atomic.Pointer[string] {
+	var prompt atomic.Pointer[string]
+	all := infos.PromptList()
+	prompt.Store(&all)
+	refresh := func() {
+		held, err := events.SourcesWithEvents(ctx, pool, infos.EventSources())
+		if err != nil {
+			if ctx.Err() == nil {
+				logger.Warn("can't tell which sources hold events; the prompt keeps its source list", "err", err)
+			}
+			return
+		}
+		list := infos.Holding(held).PromptList()
+		prompt.Store(&list)
+	}
+	refresh()
+	go func() {
+		ticker := time.NewTicker(heldSourcesInterval)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				refresh()
+			}
+		}
+	}()
+	return &prompt
 }
 
 // newQdrantStore builds the Qdrant client of one collection from the

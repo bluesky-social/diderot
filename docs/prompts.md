@@ -113,7 +113,7 @@ request:
 | `{{ORG_NAME}}` | The organization's name, from `/admin/settings/organization`. Until one is saved, "the organization". |
 | `{{ORG_DESCRIPTION}}` | The one-line description from `/admin/settings/organization`. Empty until one is saved. |
 | `{{MAX_TITLE_RUNES}}` | The longest title, in characters, that the title prompts may ask for (72). |
-| `{{SOURCES}}` | One Markdown list item per source this build indexes, enabled or not: its `sources` filter value and what it holds, the same sentence the `retrieve` tool's `sources` parameter gives. The example's base prompt lists the corpus with it. |
+| `{{SOURCES}}` | One Markdown list item per source that holds events, checked once a minute, or per source this build indexes while none does: its `sources` filter value and what it holds, the same sentence the `retrieve` tool's `sources` parameter gives. The example's base prompt lists the corpus with it. |
 | `{{SLACK_WORKSPACE_NAME}}` | The Slack workspace's name, which the Slack connector's Test finds (`/admin/connectors/slack`). Empty while Slack is disabled. |
 | `{{GRAFANA_DATASOURCES}}` | One line naming the Grafana datasources the observability investigator's queries always use, from the **Datasources** pinned on the Grafana [tool connection](mcp-servers.md#kinds). Empty when none is pinned. The example's Grafana rules begin with it. |
 

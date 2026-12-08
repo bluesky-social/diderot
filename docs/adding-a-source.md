@@ -247,7 +247,8 @@ return source.NewRegistry(
 ```
 
 The order is the order pages, the `sources` enum, and `{{SOURCES}}` list
-sources in. A new source is off until an administrator enables it.
+sources in. A new source is off until an administrator enables it, and
+`{{SOURCES}}` names it once it holds events.
 
 The goldens in `cmd/diderot/testdata` pin what models and pages see of every
 source. Regenerate them and read the diff:
