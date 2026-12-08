@@ -20,6 +20,26 @@ func corpusOnlyFromContext(ctx context.Context) bool {
 	return restricted
 }
 
+func askToolAllowed(ctx context.Context, name string) bool {
+	moderation := moderationTurnFromContext(ctx)
+	if IsModerationLookupTool(name) {
+		return moderation != nil && !corpusOnlyFromContext(ctx)
+	}
+	if moderation != nil && moderation.protected.Load() {
+		// Moderation evidence must stay within the answer run. Once it is in
+		// context, no other tool can send it to an upstream service.
+		return false
+	}
+	return !corpusOnlyFromContext(ctx) || corpusToolAllowed(name)
+}
+
+func askToolCallAllowed(ctx context.Context, tc *adk.ToolContext) bool {
+	if tc == nil {
+		return !corpusOnlyFromContext(ctx) && moderationTurnFromContext(ctx) == nil
+	}
+	return askToolAllowed(ctx, tc.Name)
+}
+
 func corpusToolAllowed(name string) bool {
 	switch name {
 	case "retrieve", "list", "expand":
@@ -61,25 +81,29 @@ func (middleware *agenticToolPolicyMiddleware) BeforeModelRewriteState(
 	state *adk.TypedChatModelAgentState[*schema.AgenticMessage],
 	modelContext *adk.TypedModelContext[*schema.AgenticMessage],
 ) (context.Context, *adk.TypedChatModelAgentState[*schema.AgenticMessage], error) {
-	if !corpusOnlyFromContext(ctx) || state == nil {
+	if state == nil {
 		return middleware.TypedBaseChatModelAgentMiddleware.BeforeModelRewriteState(ctx, state, modelContext)
 	}
 	filter := func(infos []*schema.ToolInfo) []*schema.ToolInfo {
 		filtered := make([]*schema.ToolInfo, 0, len(infos))
 		for _, info := range infos {
-			if info != nil && corpusToolAllowed(info.Name) {
+			if info != nil && askToolAllowed(ctx, info.Name) {
 				filtered = append(filtered, info)
 			}
 		}
 		return filtered
 	}
+	tools := filter(state.ToolInfos)
+	deferred := filter(state.DeferredToolInfos)
+	if len(tools) == len(state.ToolInfos) && len(deferred) == len(state.DeferredToolInfos) {
+		return middleware.TypedBaseChatModelAgentMiddleware.BeforeModelRewriteState(ctx, state, modelContext)
+	}
 	next := *state
-	next.ToolInfos = filter(state.ToolInfos)
-	next.DeferredToolInfos = filter(state.DeferredToolInfos)
+	next.ToolInfos, next.DeferredToolInfos = tools, deferred
 	return ctx, &next, nil
 }
 
-const toolAccessDenied = `{"error":"tool is not available for this audience; use the advertised corpus tools"}`
+const toolAccessDenied = `{"error":"tool is not available for this audience"}`
 
 func (middleware *agenticToolPolicyMiddleware) WrapInvokableToolCall(
 	_ context.Context, endpoint adk.InvokableToolCallEndpoint, toolContext *adk.ToolContext,
@@ -88,8 +112,13 @@ func (middleware *agenticToolPolicyMiddleware) WrapInvokableToolCall(
 		if err := ctx.Err(); err != nil {
 			return "", err
 		}
-		if corpusOnlyFromContext(ctx) && (toolContext == nil || !corpusToolAllowed(toolContext.Name)) {
+		if !askToolCallAllowed(ctx, toolContext) {
 			return toolAccessDenied, nil
+		}
+		if toolContext != nil {
+			if err := protectModerationCall(ctx, toolContext.Name); err != nil {
+				return "", err
+			}
 		}
 		return endpoint(ctx, arguments, options...)
 	}, nil
@@ -102,8 +131,13 @@ func (middleware *agenticToolPolicyMiddleware) WrapEnhancedInvokableToolCall(
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		if corpusOnlyFromContext(ctx) && (toolContext == nil || !corpusToolAllowed(toolContext.Name)) {
+		if !askToolCallAllowed(ctx, toolContext) {
 			return &schema.ToolResult{Parts: []schema.ToolOutputPart{{Type: schema.ToolPartTypeText, Text: toolAccessDenied}}}, nil
+		}
+		if toolContext != nil {
+			if err := protectModerationCall(ctx, toolContext.Name); err != nil {
+				return nil, err
+			}
 		}
 		return endpoint(ctx, argument, options...)
 	}, nil

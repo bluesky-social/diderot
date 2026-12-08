@@ -182,3 +182,39 @@ func sameStringSet(a, b []string) bool {
 	slices.Sort(bc)
 	return slices.Equal(ac, bc)
 }
+
+func TestModerationRequiresExplicitGroupGrant(t *testing.T) {
+	server := testServerForHelpers(t)
+	policy, err := authorization.Parse([]byte(`
+authorization:
+  grants:
+    - principals: [group:moderation-readers]
+      permissions:
+        - action: invoke
+          resource: tool:lookup_moderation_events
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	server.SetAuthorizer(policy)
+	for _, tt := range []struct {
+		name      string
+		principal *auth.Principal
+		allowed   bool
+	}{
+		{name: "reader", principal: &auth.Principal{Email: "reader@example.test", Groups: []string{"moderation-readers"}}, allowed: true},
+		{name: "other group", principal: &auth.Principal{Email: "reader@example.test", Groups: []string{"support-team"}}},
+		{name: "no verified email", principal: &auth.Principal{Groups: []string{"moderation-readers"}}},
+		{name: "anonymous"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			ctx := context.Background()
+			if allowed := server.CanReadModeration(ctx, tt.principal); allowed != tt.allowed {
+				t.Fatalf("moderation access = %v, want %v", allowed, tt.allowed)
+			}
+			if scopes := server.scopesForPrincipal(ctx, tt.principal); slices.Contains(scopes, string(authorization.ModerationEventsTool)) {
+				t.Fatalf("moderation tool grant became a corpus scope: %v", scopes)
+			}
+		})
+	}
+}

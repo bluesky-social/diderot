@@ -120,3 +120,35 @@ the investigator use it lets Ask answer change-history questions itself and
 the investigator correlate changes with telemetry. The example prompts'
 change-history guidance applies whenever Ask or the investigator has such a
 tool.
+
+## Moderation history
+
+Create a generic MCP connection for **Ask** and select only
+`lookup_moderation_events`. If an MCP proxy adds a namespace, select the
+exposed name ending in `_lookup_moderation_events`. Use the provider's MCP
+endpoint and service credential. The tool must have read-only and
+non-destructive annotations.
+
+Grant the verified identity-provider group that may see this evidence access
+in the file selected by `DIDEROT_AUTHORIZATION_POLICY_PATH`:
+
+```yaml
+authorization:
+  grants:
+    - principals: [group:moderation-readers]
+      permissions:
+        - action: invoke
+          resource: tool:lookup_moderation_events
+```
+
+Diderot offers the tool on authenticated personal `POST /v1/ask` for that
+group. It checks the grant before sending the query and when reading or
+resuming the saved conversation. On a turn with moderation evidence, further
+tool calls are limited to the same lookup. Invocation notices for HTTP
+questions from the reader group stay out of Slack.
+
+The MCP tool accepts one `subject`, such as an account or record link. The
+server resolves it and returns the recorded actions, with timestamps,
+reasons, source links, and the search range when available. For existing
+installations, publish the **Moderation history** section of
+[the example Ask prompt](../prompts/ask/base.md) in the active Ask base prompt.

@@ -336,7 +336,7 @@ func (s *Server) loadRecentConversations(ctx context.Context, since *time.Time) 
 		  FROM ask_sessions s
 		  LEFT JOIN ask_slack_sessions sl ON sl.session_id = s.id
 		 CROSS JOIN LATERAL (`+askStateSQL+`) st
-		 WHERE `+where+`
+		 WHERE NOT s.moderation_protected AND (`+where+`)
 		 ORDER BY `+order+`
 		 LIMIT $1`, overviewListSize, since)
 	if err != nil {
