@@ -23,7 +23,7 @@ const (
 	Retrieve Action = "retrieve"
 	Invoke   Action = "invoke"
 
-	ModerationLookupToolName          = "query_moderation"
+	ModerationLookupToolName          = "atproto_moderation"
 	ModerationEventsTool     Resource = "tool:" + ModerationLookupToolName
 
 	ZendeskCorpus Resource  = "corpus:zendesk"

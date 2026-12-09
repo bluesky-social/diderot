@@ -121,11 +121,11 @@ the investigator correlate changes with telemetry. The example prompts'
 change-history guidance applies whenever Ask or the investigator has such a
 tool.
 
-## Moderation history
+## AT Protocol moderation
 
 Create a generic MCP connection for **Ask** and select only
-`query_moderation`. If an MCP proxy adds a namespace, select the
-exposed name ending in `_query_moderation`. Use the provider's MCP
+`atproto_moderation`. If an MCP proxy adds a namespace, select the
+exposed name ending in `_atproto_moderation`. Use the provider's MCP
 endpoint and service credential. The tool must have read-only and
 non-destructive annotations.
 
@@ -138,7 +138,7 @@ authorization:
     - principals: [group:moderation-readers]
       permissions:
         - action: invoke
-          resource: tool:query_moderation
+          resource: tool:atproto_moderation
 ```
 
 Diderot offers the tool on authenticated personal `POST /v1/ask` for that
@@ -150,5 +150,5 @@ questions from the reader group stay out of Slack.
 The tool advertises the available read operations and their parameters.
 For questions about an account or record, Ask passes the exact subject as a
 filter. The provider returns the available evidence and any continuation
-cursor. For existing installations, publish the **Moderation history** section of
+cursor. For existing installations, publish the **AT Protocol moderation** section of
 [the example Ask prompt](../prompts/ask/base.md) in the active Ask base prompt.
