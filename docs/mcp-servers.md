@@ -120,3 +120,35 @@ the investigator use it lets Ask answer change-history questions itself and
 the investigator correlate changes with telemetry. The example prompts'
 change-history guidance applies whenever Ask or the investigator has such a
 tool.
+
+## AT Protocol moderation
+
+Create a generic MCP connection for **Ask** and select only
+`atproto_moderation`. If an MCP proxy adds a namespace, select the
+exposed name ending in `_atproto_moderation`. Use the provider's MCP
+endpoint and service credential. The tool must have read-only and
+non-destructive annotations.
+
+Grant the verified identity-provider group that may see this evidence access
+in the file selected by `DIDEROT_AUTHORIZATION_POLICY_PATH`:
+
+```yaml
+authorization:
+  grants:
+    - principals: [group:moderation-readers]
+      permissions:
+        - action: invoke
+          resource: tool:atproto_moderation
+```
+
+Diderot offers the tool on authenticated personal `POST /v1/ask` for that
+group. It checks the grant before sending the query and when reading or
+resuming the saved conversation. On a turn with moderation evidence, further
+tool calls are limited to the same lookup. Invocation notices for HTTP
+questions from the reader group stay out of Slack.
+
+The tool advertises the available read operations and their parameters.
+For questions about an account or record, Ask passes the exact subject as a
+filter. The provider returns the available evidence and any continuation
+cursor. For existing installations, publish the **AT Protocol moderation** section of
+[the example Ask prompt](../prompts/ask/base.md) in the active Ask base prompt.

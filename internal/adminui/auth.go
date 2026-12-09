@@ -129,3 +129,7 @@ func setBrowserSecurityHeaders(w http.ResponseWriter) {
 	w.Header().Set("Referrer-Policy", "no-referrer")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 }
+
+func (s *Server) moderationReader(ctx context.Context) bool {
+	return s.canReadModeration != nil && s.canReadModeration(ctx, auth.FromContext(ctx))
+}

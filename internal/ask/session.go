@@ -137,8 +137,9 @@ func PersonalSessionOwnedBy(ctx context.Context, pool *pgxpool.Pool, sessionID u
 	err := pool.QueryRow(ctx,
 		`SELECT owner_email FROM ask_sessions s
 		 WHERE id = $1 AND (surface IS NULL OR surface IN ('http', 'unknown'))
+		   AND (NOT moderation_protected OR $2)
 		   AND NOT EXISTS (SELECT 1 FROM ask_slack_sessions sl WHERE sl.session_id = s.id)
-		   AND NOT EXISTS (SELECT 1 FROM scheduled_report_runs sr WHERE sr.ask_session_id = s.id)`, sessionID,
+		   AND NOT EXISTS (SELECT 1 FROM scheduled_report_runs sr WHERE sr.ask_session_id = s.id)`, sessionID, hasModerationAccess(ctx),
 	).Scan(&owner)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return false, nil
@@ -184,11 +185,12 @@ func (m *Manager) RecordSessionProvenance(ctx context.Context, sessionID uuid.UU
 		       prompt_release_id = CASE WHEN surface IS NULL THEN $4 ELSE prompt_release_id END,
 		       initial_scopes = CASE WHEN surface IS NULL THEN $5::text[] ELSE initial_scopes END
 		 WHERE id = $1
+		   AND (NOT moderation_protected OR $6)
 		   AND (surface IS NULL OR surface IN ($2, 'unknown')
 		        OR ($2 = 'slack' AND surface = 'pagerduty'
 		            AND initial_scopes IS NOT NULL AND initial_scopes <@ $5::text[]))
 		   AND ($2 IN ('slack', 'discord') OR NOT EXISTS (SELECT 1 FROM ask_slack_sessions sl WHERE sl.session_id = s.id))
-		   AND ($2 = 'scheduled' OR NOT EXISTS (SELECT 1 FROM scheduled_report_runs sr WHERE sr.ask_session_id = s.id))`, sessionID, string(surface), modelArg, releaseArg, scopes)
+		   AND ($2 = 'scheduled' OR NOT EXISTS (SELECT 1 FROM scheduled_report_runs sr WHERE sr.ask_session_id = s.id))`, sessionID, string(surface), modelArg, releaseArg, scopes, surface == AskRunSurfaceHTTP && hasModerationAccess(ctx))
 	if err != nil {
 		return fmt.Errorf("record session provenance: %w", err)
 	}
@@ -196,6 +198,21 @@ func (m *Manager) RecordSessionProvenance(ctx context.Context, sessionID uuid.UU
 		return errors.New("session is not available to this audience surface")
 	}
 	return nil
+}
+
+func (m *Manager) newModerationTurn(ctx context.Context, sessionID uuid.UUID) (*moderationTurn, error) {
+	state := &moderationTurn{
+		mark: func(ctx context.Context) error {
+			_, err := m.pool.Exec(ctx, "UPDATE ask_sessions SET moderation_protected = true WHERE id = $1", sessionID)
+			return err
+		},
+	}
+	var protected bool
+	if err := m.pool.QueryRow(ctx, "SELECT moderation_protected FROM ask_sessions WHERE id = $1", sessionID).Scan(&protected); err != nil {
+		return nil, fmt.Errorf("read moderation conversation policy: %w", err)
+	}
+	state.protected.Store(protected)
+	return state, nil
 }
 
 // SessionPromptReleaseID returns the immutable release pinned by the first
@@ -427,8 +444,8 @@ func (m *Manager) InspectWindow(ctx context.Context, sessionID uuid.UUID, fromTu
 	err := m.pool.QueryRow(ctx,
 		`SELECT id, created_at, last_turn_at, finished_at,
 		        (SELECT count(*) FROM ask_messages WHERE session_id = $1)
-		   FROM ask_sessions WHERE id = $1`,
-		sessionID,
+		   FROM ask_sessions WHERE id = $1 AND (NOT moderation_protected OR $2)`,
+		sessionID, hasModerationAccess(ctx),
 	).Scan(&s.ID, &s.CreatedAt, &s.LastTurnAt, &s.FinishedAt, &total)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -444,8 +461,9 @@ func (m *Manager) InspectWindow(ctx context.Context, sessionID uuid.UUID, fromTu
 		  WHERE session_id = $1
 		    AND ($2::int IS NULL OR turn >= $2)
 		    AND ($3::int IS NULL OR turn <= $3)
+		    AND EXISTS (SELECT 1 FROM ask_sessions WHERE id = $1 AND (NOT moderation_protected OR $4))
 		  ORDER BY turn`,
-		sessionID, fromTurn, toTurn,
+		sessionID, fromTurn, toTurn, hasModerationAccess(ctx),
 	)
 	if err != nil {
 		return nil, nil, 0, fmt.Errorf("messages query: %w", err)
