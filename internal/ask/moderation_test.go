@@ -41,7 +41,7 @@ func TestModerationToolAudiencePolicy(t *testing.T) {
 		return "", nil
 	}, &adk.ToolContext{Name: authorization.ModerationLookupToolName})
 	require.NoError(t, err)
-	out, err := endpoint(ctx, `{"subject":"did:plc:subject"}`)
+	out, err := endpoint(ctx, `{"endpoint":"events.list","params":{"subject":["did:plc:subject"]}}`)
 	require.NoError(t, err)
 	require.JSONEq(t, toolAccessDenied, out)
 
@@ -103,11 +103,16 @@ func testAskReadsModerationAndAnswers(t *testing.T, toolName string) {
 	require.NoError(t, err)
 	var remoteCalls atomic.Int32
 	type input struct {
-		Subject string   `json:"subject"`
-		Kinds   []string `json:"kinds"`
+		Endpoint string              `json:"endpoint"`
+		Params   map[string][]string `json:"params,omitempty"`
 	}
+	arguments := input{Endpoint: "events.list", Params: map[string][]string{
+		"subject": {"https://social.example/profile/example.test"}, "types": {"takedown", "reversal"},
+	}}
+	rawArguments, err := json.Marshal(arguments)
+	require.NoError(t, err)
 	type output struct {
-		URL string `json:"url"`
+		Data map[string]any `json:"data"`
 	}
 	nonDestructive := false
 	remote := mcp.NewServer(&mcp.Implementation{Name: "test-moderation", Version: "1"}, nil)
@@ -116,12 +121,13 @@ func testAskReadsModerationAndAnswers(t *testing.T, toolName string) {
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true, DestructiveHint: &nonDestructive},
 	}, func(callCtx context.Context, _ *mcp.CallToolRequest, in input) (*mcp.CallToolResult, output, error) {
 		remoteCalls.Add(1)
-		require.Equal(t, "https://social.example/profile/example.test", in.Subject)
-		require.Equal(t, []string{"takedown", "reversal"}, in.Kinds)
+		require.Equal(t, arguments, in)
 		var protected bool
 		require.NoError(t, pool.QueryRow(callCtx, "SELECT moderation_protected FROM ask_sessions WHERE id = $1", session.ID).Scan(&protected))
 		require.True(t, protected, "Ask must protect its conversation before the MCP request")
-		return nil, output{URL: "https://mod.example/events/42"}, nil
+		return nil, output{Data: map[string]any{"events": []map[string]string{
+			{"url": "https://mod.example/events/42", "policy": "spam", "actor": "reviewer.example"},
+		}}}, nil
 	})
 	transport := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return remote },
 		&mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true})
@@ -151,7 +157,7 @@ func testAskReadsModerationAndAnswers(t *testing.T, toolName string) {
 			writeResponsesFixture(t, w, map[string]any{
 				"id": "moderation_read", "object": "response", "created_at": 1, "status": "completed", "model": "test",
 				"output": []any{map[string]any{"type": "function_call", "id": "fc_moderation", "call_id": "call_moderation",
-					"name": toolName, "arguments": `{"subject":"https://social.example/profile/example.test","kinds":["takedown","reversal"]}`, "status": "completed"}},
+					"name": toolName, "arguments": string(rawArguments), "status": "completed"}},
 				"usage": responsesUsage(10, 3, 1),
 			})
 		case 2:

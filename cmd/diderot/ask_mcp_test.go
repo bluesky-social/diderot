@@ -277,7 +277,7 @@ func newAskMCPTestModel(t *testing.T) (*ask.ConfiguredModel, *inferenceRecorder)
 }
 
 func TestModerationMCPConnectionCannotEnterInvestigator(t *testing.T) {
-	for _, name := range []string{"lookup_moderation_events", "example_lookup_moderation_events"} {
+	for _, name := range []string{"query_moderation", "example_query_moderation"} {
 		for _, agents := range []string{askconn.AgentsInvestigator, askconn.AgentsBoth} {
 			t.Run(name+"/"+agents, func(t *testing.T) {
 				// Reject the connection before reaching any remote endpoint.

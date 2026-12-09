@@ -671,7 +671,7 @@ Tools, each registered only when its dependency is configured:
 | `retrieve`, `list`, `expand` | Diderot events (always) |
 | `web_search`, `web_fetch` | The open web, through Tavily, while the Web search connector is enabled |
 | `code_search`, `code_read` | Source code, through Sourcebot, while the Code search connector is enabled |
-| `lookup_moderation_events` | Live lookup of recorded label changes, takedowns, and reversals for one subject through MCP, with an explicit HTTP caller grant |
+| `query_moderation` | Live read-only queries for moderation events, reports, and queue state through MCP, with an explicit HTTP caller grant |
 | Tool connections' tools | Connections that are on and that Ask uses ([Tool connections](mcp-servers.md)) |
 | `investigate_observability` | A delegated child agent, in its own context, over the tools of the connections that are on for it (`internal/ask/observability_investigate.go`) |
 

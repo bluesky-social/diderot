@@ -191,7 +191,7 @@ authorization:
     - principals: [group:moderation-readers]
       permissions:
         - action: invoke
-          resource: tool:lookup_moderation_events
+          resource: tool:query_moderation
 `))
 	if err != nil {
 		t.Fatal(err)

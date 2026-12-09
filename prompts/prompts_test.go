@@ -12,7 +12,7 @@ import (
 // organization named Acme, with {{SOURCES}} left as written (cmd/diderot's source surface golden pins what
 // it renders to). An edit here changes what a fresh install seeds: update
 // the hash in the same commit, on purpose.
-const exampleSHA256 = "093607f37483d4364217a7111ddb4c614e87a576e1049b325b83b7fa9c8bd7d3"
+const exampleSHA256 = "f4cdab1895d59a4fdc6185585d083a755963bad7fac7b81332218577cc22a982"
 
 func TestExampleRendersPinnedBundle(t *testing.T) {
 	bundle, err := promptcatalog.Embedded()
