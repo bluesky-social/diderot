@@ -275,3 +275,20 @@ func newAskMCPTestModel(t *testing.T) (*ask.ConfiguredModel, *inferenceRecorder)
 	require.NoError(t, err)
 	return model, inference
 }
+
+func TestModerationMCPConnectionCannotEnterInvestigator(t *testing.T) {
+	for _, name := range []string{"atproto_moderation", "example_atproto_moderation"} {
+		for _, agents := range []string{askconn.AgentsInvestigator, askconn.AgentsBoth} {
+			t.Run(name+"/"+agents, func(t *testing.T) {
+				// Reject the connection before reaching any remote endpoint.
+				cfg := testConnection("moderation", "http://unused.invalid", agents, []string{name})
+				tools := buildAskMCPTools(t.Context(), settings.AskLimits{}, []askconn.Connection{cfg}, testLogger(), askMCPToolsOptions{})
+				defer tools.close()
+				require.True(t, tools.failed)
+				require.Empty(t, tools.servers)
+				require.Empty(t, tools.root)
+				require.Nil(t, tools.investigate)
+			})
+		}
+	}
+}

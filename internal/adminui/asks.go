@@ -460,6 +460,7 @@ func (s *Server) loadAskSessions(ctx context.Context, r *http.Request) (askSessi
 			          AND tb->>'type' = 'function_tool_call'
 			          AND tb->'function_tool_call'->>'name' = $7))
 			   AND ($8::timestamptz IS NULL OR (s.created_at, s.id) < ($8, $9::uuid))
+			   AND (NOT s.moderation_protected OR $11)
 			 ORDER BY s.created_at DESC, s.id DESC
 			 LIMIT $10
 		)
@@ -492,7 +493,7 @@ func (s *Server) loadAskSessions(ctx context.Context, r *http.Request) (askSessi
 		  ) report ON true
 		 ORDER BY c.created_at DESC, c.id DESC
 	`, title, data.Owner, data.Where, data.Status, createdAfter, createdBefore, data.Tool,
-		before, beforeID, askPageSize+1)
+		before, beforeID, askPageSize+1, s.moderationReader(ctx))
 	if err != nil {
 		return data, uuid.Nil, err
 	}
@@ -584,7 +585,7 @@ func (s *Server) askChannelOptions(ctx context.Context, selected string) ([]askO
 func (s *Server) askToolNames(ctx context.Context) ([]string, error) {
 	rows, err := s.pool.Query(ctx, `
 		WITH recent_sessions AS MATERIALIZED (
-			SELECT id FROM ask_sessions ORDER BY created_at DESC, id DESC LIMIT 1000
+			SELECT id FROM ask_sessions WHERE NOT moderation_protected OR $1 ORDER BY created_at DESC, id DESC LIMIT 1000
 		)
 		SELECT DISTINCT c.tool_name
 		  FROM recent_sessions rs
@@ -592,7 +593,7 @@ func (s *Server) askToolNames(ctx context.Context) ([]string, error) {
 		  JOIN ask_tool_calls c ON c.run_id = r.id
 		 WHERE c.workload = 'root'
 		 ORDER BY c.tool_name
-		 LIMIT 100`)
+		 LIMIT 100`, s.moderationReader(ctx))
 	if err != nil {
 		return nil, fmt.Errorf("ask tool names: %w", err)
 	}
@@ -615,7 +616,7 @@ func (s *Server) resolveAskReference(ctx context.Context, query string) (id uuid
 		return uuid.Nil, false, false, nil
 	}
 	if parsed, parseErr := uuid.Parse(query); parseErr == nil {
-		err = s.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM ask_sessions WHERE id = $1)`, parsed).Scan(&found)
+		err = s.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM ask_sessions WHERE id = $1 AND (NOT moderation_protected OR $2))`, parsed, s.moderationReader(ctx)).Scan(&found)
 		if err != nil {
 			return uuid.Nil, false, true, fmt.Errorf("ask session lookup: %w", err)
 		}

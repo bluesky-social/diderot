@@ -1,4 +1,4 @@
-h1:+hmi4oAwJ22G9cZ+LA4S1RuY8fJcqfqy96xN42yG4XU=
+h1:SOq3k/38Nia5U9IgdVR8n+KvcPrURwqtI/EW1/DsOWI=
 20261120000001_baseline.sql h1:3z36Xpk/SBHRMhb1ZG7TYqRViaHYSjQCC52d6KMsW1g=
 20261121000001_rename_session_feed_connector.sql h1:0YX14TB89G31rlCQm+y7HKnpoGgiGG5g3YyW6rWpSXw=
 20261122000001_session_summaries_start_unpaused.sql h1:q+KtoPdlDeDp1vaNo9MCMB6UdodXqRxuf5sgH3vmkx8=
@@ -16,3 +16,4 @@ h1:+hmi4oAwJ22G9cZ+LA4S1RuY8fJcqfqy96xN42yG4XU=
 20261201000001_discord_ask.sql h1:K7nRHL49zxK/1WYl95azPk1V7EKgcRVcWVpVKEa9HbE=
 20261202000001_ask_cancelled_turns.sql h1:8w1BZfdA1oqXwdYOqZxZd0lvOYR96cIGK2P3c8aaKL0=
 20261202130000_retire_candidates_disagreeing_with_binding.sql h1:2fNL29g5G5g6EuKxLBSw6jmcaXUxLLQ6cYCcTgVTQv4=
+20261208000001_moderation_protected_ask.sql h1:MtRF/Dd+msU+41DxecwEVz1KhhtLbil7L1Y5bnpS8Fk=

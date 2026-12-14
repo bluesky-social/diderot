@@ -133,6 +133,11 @@ func buildAskMCPTools(ctx context.Context, limits settings.AskLimits, connection
 	var observability, observabilityOnly []*ask.MCPToolServer
 	toolOwners := map[string]string{}
 	for _, c := range connections {
+		if slices.ContainsFunc(c.Tools, ask.IsModerationLookupTool) && (c.Kind != askconn.KindGeneric || c.Agents != askconn.AgentsAsk) {
+			logger.Error("tool connection not attached: the moderation lookup requires a generic MCP connection for Ask only", "connection", c.Name)
+			tools.failed = true
+			continue
+		}
 		if owner := firstOwned(toolOwners, c.Tools); owner != "" {
 			logger.Error("tool connection not attached: it lists a tool another connection gives; ordinary Ask remains available",
 				"connection", c.Name, "other", owner)

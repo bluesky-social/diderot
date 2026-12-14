@@ -551,6 +551,14 @@ func (s *AskService) runTurnLocked(ctx context.Context, req TurnRequest, acc *ci
 	if err := s.mgr.RecordSessionProvenance(ctx, req.SessionID, req.Surface, s.model.ID, releaseID, req.AllowedScopes); err != nil {
 		return TurnResult{}, fmt.Errorf("ask service: record session provenance: %w", err)
 	}
+	if req.Surface == AskRunSurfaceHTTP && hasModerationAccess(ctx) {
+		state, err := s.mgr.newModerationTurn(ctx, req.SessionID)
+		if err != nil {
+			return TurnResult{}, err
+		}
+		ctx = context.WithValue(ctx, moderationTurnKey{}, state)
+	}
+
 	ctx = withPromptBundle(ctx, bundle)
 	ctx = withCitations(ctx, acc)
 	ctx = withSourceCoverage(ctx)

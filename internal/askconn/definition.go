@@ -131,6 +131,9 @@ func (d definition) Validate(values settings.Values) error {
 		errs[FieldAgents] = "a " + KindTitle(kind) + " connection serves the observability investigator only"
 	}
 	tools, _ := values[FieldTools].([]string)
+	if slices.ContainsFunc(tools, ask.IsModerationLookupTool) && (kind != KindGeneric || values[FieldAgents] != AgentsAsk) {
+		errs[FieldAgents] = "the moderation lookup needs a generic MCP connection for Ask only"
+	}
 	if err := checkTools(tools); err != nil {
 		errs[FieldTools] = err.Error()
 	}

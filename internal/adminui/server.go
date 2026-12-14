@@ -43,8 +43,9 @@ type Config struct {
 	// address is configured. When it is also a BrowserLogin (the browser's
 	// own sign-in: OIDC, the bootstrap admin, or a static token), the UI
 	// serves the sign-in routes under /auth/ too.
-	Authenticator auth.Authenticator
-	AdminGroups   []string
+	Authenticator     auth.Authenticator
+	CanReadModeration func(context.Context, *auth.Principal) bool
+	AdminGroups       []string
 	// SelfServiceGroups is the group allowlist for the owner-bound
 	// /sessions surface. It is independent of administrator access.
 	SelfServiceGroups []string
@@ -143,6 +144,7 @@ type Server struct {
 	logger              *slog.Logger
 	version             string
 	authenticator       auth.Authenticator
+	canReadModeration   func(context.Context, *auth.Principal) bool
 	login               BrowserLogin
 	adminGroups         map[string]struct{}
 	selfGroups          map[string]struct{}
@@ -228,6 +230,7 @@ func New(cfg Config) (*Server, error) {
 		logger:              cfg.Logger,
 		version:             cfg.Version,
 		authenticator:       cfg.Authenticator,
+		canReadModeration:   cfg.CanReadModeration,
 		login:               login,
 		adminGroups:         groups,
 		selfGroups:          selfGroups,
