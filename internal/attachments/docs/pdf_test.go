@@ -127,19 +127,19 @@ func TestPDFiumPoolConfigSetsFSConfig(t *testing.T) {
 
 // TestPDFiumWASMBlobIsPinned detects a silent swap of the pdfium binary.
 //
-// This pins the PDFium 8165 module distributed with go-pdfium v1.21.5. The
+// This pins the PDFium 8193 module distributed with go-pdfium v1.21.6. The
 // module has no producers section, so it doesn't record its Emscripten
 // version. The audit behind the pin checked that Chrome's font substitution
 // tables and Emscripten stack exports are present, that the module's go.sum
 // hash matches sum.golang.org, that its imports (env and
 // wasi_snapshot_preview1) and exports are the same as the previously audited
-// PDFium 8111 module's, so it reaches no new host functions, and that the
+// PDFium 8165 module's, so it reaches no new host functions, and that the
 // sandbox hardening tests pass. A future upgrade must not silently replace
 // these bytes without another review.
 func TestPDFiumWASMBlobIsPinned(t *testing.T) {
 	const (
-		wantSHA256 = "9113dda8d1a981133d2042837fe4692420ab362c1aa633a9a09c76c9b3f6820a"
-		wantBytes  = 6001244
+		wantSHA256 = "f418f31e8d51cbc3619730ceb536ff45edcfd1548c57406c56af3b752d42dada"
+		wantBytes  = 6000059
 	)
 	// The module's own copy, the one the build compiles in: `go list -m`
 	// resolves it as the build would (a vendor/ tree included, were one
