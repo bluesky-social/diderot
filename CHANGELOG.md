@@ -1,5 +1,15 @@
 # Changelog
 
+## [1.2.2](https://github.com/bluesky-social/diderot/compare/v1.2.1...v1.2.2) (2026-12-14)
+
+
+### Bug Fixes
+
+* **deps:** update docker.io/arigaio/atlas docker tag to v1.4.4 ([#31](https://github.com/bluesky-social/diderot/issues/31)) ([dfd96cc](https://github.com/bluesky-social/diderot/commit/dfd96cc9096c4ce9abc7911a1378a71b9dae1b96))
+* **deps:** update go dependencies ([#30](https://github.com/bluesky-social/diderot/issues/30)) ([f8bc73d](https://github.com/bluesky-social/diderot/commit/f8bc73db081f409894db8e7d077bcbed14169a6c))
+* **deps:** update Go to 1.27.5 and golang.org/x/net to v0.64.0 ([#48](https://github.com/bluesky-social/diderot/issues/48)) ([13d789d](https://github.com/bluesky-social/diderot/commit/13d789d5279a8b66d35b60be59d56f289596c17d))
+* **deps:** update qdrant/qdrant docker tag to v1.20.3 ([#33](https://github.com/bluesky-social/diderot/issues/33)) ([f253ad2](https://github.com/bluesky-social/diderot/commit/f253ad21c6bb9cb6dbd530873c8a8f0e66f12a90))
+
 ## [1.2.1](https://github.com/bluesky-social/diderot/compare/v1.2.0...v1.2.1) (2026-12-02)
 
 
