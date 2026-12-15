@@ -13,7 +13,6 @@ import (
 	"github.com/bluesky-social/diderot/internal/source"
 	"github.com/bluesky-social/diderot/internal/worker"
 	"github.com/cloudwego/eino/adk"
-	"github.com/cloudwego/eino/components/model"
 	"github.com/cloudwego/eino/schema"
 	"github.com/google/uuid"
 )
@@ -641,7 +640,7 @@ func (s *AskService) runTurnLocked(ctx context.Context, req TurnRequest, acc *ci
 	}
 	runInput = append(runInput, pendingUser)
 
-	modelOptions := []model.Option{finalResponseModelOption()}
+	modelOptions := finalResponseModelOptions()
 	modelOptions = append(modelOptions, modelOptionsForOverrides(req.ModelOverrides, nil)...)
 	runMetadata := AskRunMetadata{SessionID: req.SessionID}
 	meta, err := withAskRunMetadata(runMetadata, modelOptions...)

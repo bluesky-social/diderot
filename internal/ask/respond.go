@@ -26,8 +26,10 @@ type FinalResponse struct {
 	Artifacts []ArtifactSelection `json:"artifacts"`
 }
 
-func finalResponseModelOption() model.Option {
-	format := responses.ResponseFormatTextConfigParamOfJSONSchema(finalResponseSchemaName, map[string]any{
+// finalResponseSchema is the JSON schema of FinalResponse, as each protocol's
+// structured output takes it.
+func finalResponseSchema() map[string]any {
+	return map[string]any{
 		"type":                 "object",
 		"additionalProperties": false,
 		"properties": map[string]any{
@@ -51,9 +53,26 @@ func finalResponseModelOption() model.Option {
 			},
 		},
 		"required": []string{"answer", "artifacts"},
-	})
+	}
+}
+
+// finalResponseModelOptions ask for the final answer as FinalResponse JSON:
+// a Responses model reads the text format, and a ConfiguredModel on Messages
+// turns the other option into output_config.format (withCallOptions). Each
+// model ignores the option meant for the other.
+func finalResponseModelOptions() []model.Option {
+	format := responses.ResponseFormatTextConfigParamOfJSONSchema(finalResponseSchemaName, finalResponseSchema())
 	format.OfJSONSchema.Strict = param.NewOpt(true)
-	return agenticopenai.WithResponsesText(&responses.ResponseTextConfigParam{Format: format})
+	return []model.Option{
+		agenticopenai.WithResponsesText(&responses.ResponseTextConfigParam{Format: format}),
+		model.WrapImplSpecificOptFn(func(o *configuredModelOptions) { o.finalResponse = true }),
+	}
+}
+
+// finalResponseOutputFormat is the final answer's schema as a Messages
+// output_config.format.
+func finalResponseOutputFormat() map[string]any {
+	return map[string]any{"type": "json_schema", "schema": finalResponseSchema()}
 }
 
 func decodeFinalResponse(raw string) (FinalResponse, error) {
