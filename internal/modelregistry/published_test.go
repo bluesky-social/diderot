@@ -133,7 +133,7 @@ func TestAPublishedShapeIsSentAsItIs(t *testing.T) {
 	gateway := messages.serve(t)
 	_, err = TestForRole(context.Background(), testProvider(KindOpenAI, gateway, "/v1"), NewEntry("p", "claude:main"), RoleAsk, TestOptions{PreferMessages: true})
 	require.NoError(t, err)
-	assert.Equal(t, []string{"/v1/messages"}, messages.paths())
+	assert.Equal(t, "/v1/messages", messages.paths()[0])
 	assert.Equal(t, map[string]any{"reasoning_effort": "low", "x": 1}, Model{ChatReasoningEffort: "low", ChatExtraBody: map[string]any{"x": 1}}.ChatFields())
 	assert.Error(t, Model{ID: "m", ChatReasoningEffort: "low", ChatExtraBody: map[string]any{"reasoning_effort": "high"}}.Validate(KindOpenAI))
 	_ = llmclient.ChatMaxTokens

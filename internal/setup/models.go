@@ -546,6 +546,7 @@ type ModelEntryUpdate struct {
 	ReasoningEfforts            []string
 	ServiceTier                 bool
 	PromptCacheRetention        string
+	AnswerFormatBlocksTools     bool
 	Images                      bool
 	ChatMaxCompletionTokens     bool
 	ChatReasoningTokenAllowance int
@@ -582,6 +583,7 @@ func (u ModelEntryUpdate) apply(entry modelregistry.Model) modelregistry.Model {
 	entry.ReasoningEfforts = u.ReasoningEfforts
 	entry.ServiceTier = u.ServiceTier
 	entry.PromptCacheRetention = u.PromptCacheRetention
+	entry.AnswerFormatBlocksTools = u.AnswerFormatBlocksTools
 	entry.Images = u.Images
 	entry.ChatTokenParam = ""
 	if u.ChatMaxCompletionTokens {
@@ -638,6 +640,7 @@ func entryChanges(before, after modelregistry.Model) []EntryChange {
 	add(modelregistry.FactImages, "Accepts images", yesNo(before.Images), yesNo(after.Images))
 	add(modelregistry.FactServiceTier, "Takes a service tier", yesNo(before.ServiceTier), yesNo(after.ServiceTier))
 	add(modelregistry.FactCacheRetention, "Prompt cache retention", orNone(before.PromptCacheRetention), orNone(after.PromptCacheRetention))
+	add(modelregistry.FactAnswerFormat, "Its answer format blocks tools", yesNo(before.AnswerFormatBlocksTools), yesNo(after.AnswerFormatBlocksTools))
 	add(modelregistry.FactTokenParam, "Chat output limit field", param(before), param(after))
 	add(modelregistry.FactTemperature, "Sends a temperature", yesNo(!before.ChatOmitTemperature), yesNo(!after.ChatOmitTemperature))
 	add(modelregistry.FactChatEffort, "Effort chat jobs ask for", orNone(before.ChatReasoningEffort), orNone(after.ChatReasoningEffort))

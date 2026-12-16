@@ -50,6 +50,7 @@ const (
 	FactEfforts        = "efforts"
 	FactServiceTier    = "service_tier"
 	FactCacheRetention = "prompt_cache_retention"
+	FactAnswerFormat   = "answer_format"
 	FactTokenParam     = "token_param"
 	FactTemperature    = "temperature"
 	FactChatEffort     = "chat_effort"
@@ -60,7 +61,7 @@ const (
 // RequestFacts lists every fact of an entry, in the order pages show them.
 var RequestFacts = []string{
 	FactProtocols, FactImages, FactEfforts, FactServiceTier, FactCacheRetention,
-	FactTokenParam, FactTemperature, FactChatEffort, FactAllowance, FactExtraBody,
+	FactAnswerFormat, FactTokenParam, FactTemperature, FactChatEffort, FactAllowance, FactExtraBody,
 }
 
 // SourceOf is where the entry's fact came from; "" for one that was stated

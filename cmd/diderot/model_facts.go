@@ -476,6 +476,8 @@ func factLabel(fact string) string {
 		return "Takes a service tier"
 	case modelregistry.FactCacheRetention:
 		return "Prompt cache retention"
+	case modelregistry.FactAnswerFormat:
+		return "Its answer format blocks tools"
 	case modelregistry.FactTokenParam:
 		return "Chat output limit field"
 	case modelregistry.FactTemperature:
@@ -524,6 +526,8 @@ func factValue(m modelregistry.Model, fact string) string {
 		return yesNo(m.ServiceTier)
 	case modelregistry.FactCacheRetention:
 		return unsent(m.PromptCacheRetention)
+	case modelregistry.FactAnswerFormat:
+		return yesNo(m.AnswerFormatBlocksTools)
 	case modelregistry.FactTokenParam:
 		if m.ChatTokenParam == "" {
 			return "max_tokens"
