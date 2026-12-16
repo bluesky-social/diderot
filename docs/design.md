@@ -662,7 +662,12 @@ who gets them.
 same agent loop,
 built on CloudWeGo Eino (`internal/ask`). It calls the configured model
 through its native protocol, Anthropic Messages or OpenAI Responses, as its
-test on the Models page found.
+test on the Models page found. Every model call of a turn sends the whole
+conversation so far, so a Messages call asks the provider to cache the
+prompt up to its last block (a top-level `cache_control`), and the next call
+pays full input price only for what was added since. Responses calls are
+cached by the provider without asking; a model entry's prompt-cache
+retention, when set, chooses how long.
 
 Tools, each registered only when its dependency is configured:
 

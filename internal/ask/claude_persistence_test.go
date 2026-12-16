@@ -34,7 +34,7 @@ func TestClaudePersistenceProjectionStripsOnlyTransientExtensions(t *testing.T) 
 			TokenUsage:      &schema.TokenUsage{PromptTokens: 10, CompletionTokens: 4, TotalTokens: 14},
 			ClaudeExtension: &claudeschema.ResponseMetaExtension{ID: "msg_123", StopReason: "tool_use"},
 		},
-		Extra: map[string]any{einoMessageIDExtraKey: "run-local-id"},
+		Extra: map[string]any{einoMessageIDExtraKey: "run-local-id", claudeCacheWriteExtraKey: 300},
 	}
 
 	persisted := agenticMessageForPersistence(msg)
@@ -51,6 +51,7 @@ func TestClaudePersistenceProjectionStripsOnlyTransientExtensions(t *testing.T) 
 	require.NotNil(t, msg.ResponseMeta.ClaudeExtension)
 	require.NotNil(t, msg.ContentBlocks[1].AssistantGenText.ClaudeExtension)
 	require.Equal(t, "run-local-id", msg.Extra[einoMessageIDExtraKey])
+	require.Equal(t, 300, msg.Extra[claudeCacheWriteExtraKey])
 }
 
 func TestNativeClaudeToolRoundTripPersistsAndReplaysSignedThinking(t *testing.T) {
