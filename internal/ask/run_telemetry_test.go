@@ -8,6 +8,7 @@ import (
 
 	"github.com/cloudwego/eino/components/model"
 	"github.com/cloudwego/eino/schema"
+	claudeschema "github.com/cloudwego/eino/schema/claude"
 	openaischema "github.com/cloudwego/eino/schema/openai"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
@@ -69,6 +70,34 @@ func TestRunTelemetryRecorderDeduplicatesNestedModelCallbacks(t *testing.T) {
 	require.Equal(t, 0, run.InferenceCalls[0].Sequence)
 	require.Less(t, run.InferenceCalls[0].DurationMS, int64(750))
 	require.Equal(t, "priority", run.InferenceCalls[0].ActualServiceTier)
+	require.EqualValues(t, 100, *run.InferenceCalls[0].InputTokens)
+	require.EqualValues(t, 20, *run.InferenceCalls[0].OutputTokens)
+}
+
+// A Claude response carries its ID in the Claude extension, and is one
+// billable request just the same when both callback layers report it.
+func TestRunTelemetryRecorderDeduplicatesNestedClaudeCallbacks(t *testing.T) {
+	recorder := newRunTelemetryRecorder(uuid.New(), AskRunSurfaceHTTP, "claude-haiku-5-5:anthropic", EffectiveModelSettings{})
+	ctx := withTelemetryWorkload(context.Background(), TelemetryWorkloadRoot)
+	output := func(usage *model.TokenUsage) *model.AgenticCallbackOutput {
+		return &model.AgenticCallbackOutput{
+			Message: &schema.AgenticMessage{ResponseMeta: &schema.AgenticResponseMeta{
+				ClaudeExtension: &claudeschema.ResponseMetaExtension{ID: "msg_same", StopReason: "tool_use"},
+			}},
+			TokenUsage: usage,
+		}
+	}
+	outer := telemetrySpan{sequence: 0, started: time.Now().Add(-time.Second)}
+	inner := telemetrySpan{sequence: 1, started: time.Now().Add(-500 * time.Millisecond)}
+	recorder.finishModel(ctx, outer, output(&model.TokenUsage{PromptTokens: 100, CompletionTokens: 20}), nil)
+	recorder.finishModel(ctx, inner, output(nil), nil)
+
+	run := recorder.Complete("answered", nil)
+	require.Len(t, run.InferenceCalls, 1)
+	require.Equal(t, "msg_same", run.InferenceCalls[0].ResponseID)
+	require.Equal(t, 0, run.InferenceCalls[0].Sequence)
+	require.Less(t, run.InferenceCalls[0].DurationMS, int64(750))
+	require.Empty(t, run.InferenceCalls[0].ActualServiceTier)
 	require.EqualValues(t, 100, *run.InferenceCalls[0].InputTokens)
 	require.EqualValues(t, 20, *run.InferenceCalls[0].OutputTokens)
 }

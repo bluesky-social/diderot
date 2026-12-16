@@ -181,17 +181,23 @@ func (r *RunTelemetryRecorder) finishModel(ctx context.Context, span telemetrySp
 			call.CacheReadTokens = int64ptr(usage.PromptTokenDetails.CachedTokens)
 			call.ReasoningTokens = int64ptr(usage.CompletionTokensDetails.ReasoningTokens)
 		}
-		if meta := out.Message.ResponseMeta; meta != nil && meta.OpenAIExtension != nil {
-			call.ResponseID = meta.OpenAIExtension.ID
-			call.ActualServiceTier = string(meta.OpenAIExtension.ServiceTier)
+		if meta := out.Message.ResponseMeta; meta != nil {
+			if meta.OpenAIExtension != nil {
+				call.ResponseID = meta.OpenAIExtension.ID
+				call.ActualServiceTier = string(meta.OpenAIExtension.ServiceTier)
+			}
+			if meta.ClaudeExtension != nil {
+				call.ResponseID = meta.ClaudeExtension.ID
+			}
 		}
 	}
 	r.mu.Lock()
 	if call.ResponseID != "" {
 		if index, exists := r.modelResponses[call.ResponseID]; exists {
 			// Eino may emit the same successful model result at both the
-			// component and enclosing graph-node callback layers. The gateway
-			// response ID identifies the single billable request. Keep the
+			// component and enclosing graph-node callback layers. The
+			// provider's response ID (a Responses or a Messages one)
+			// identifies the single billable request. Keep the
 			// tighter span while retaining its original sequence slot.
 			existing := r.run.InferenceCalls[index]
 			kept, other := existing, call
