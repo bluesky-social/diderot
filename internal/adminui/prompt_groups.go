@@ -120,7 +120,7 @@ var promptVariableMeanings = map[string]string{
 	promptcatalog.VarOrgName:            `Your organization's name, from Settings › Organization. Until one is saved, "the organization".`,
 	promptcatalog.VarOrgDescription:     "The one-line description from Settings › Organization. Empty until one is saved.",
 	promptcatalog.VarMaxTitleRunes:      "The longest title, in characters, that a title prompt may ask for.",
-	promptcatalog.VarSources:            "One line for each kind of source Diderot can search, saying what it holds.",
+	promptcatalog.VarSources:            "One line for each source that holds content, saying what it holds.",
 	promptcatalog.VarSlackWorkspaceName: "Your Slack workspace's name, which the Slack connector's test finds. Empty while Slack is off.",
 	promptcatalog.VarGrafanaDatasources: "One line naming the Grafana datasources the observability assistant's queries always use, which the Grafana connection's settings pin. Empty when none is pinned.",
 }

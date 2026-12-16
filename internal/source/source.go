@@ -357,6 +357,22 @@ func (infos Infos) EventSources() []string {
 	return names
 }
 
+// Holding returns the sources of infos whose events held says exist, in
+// order. When held names none of them, as on an empty corpus, it returns
+// infos whole, so the model still learns what it could search.
+func (infos Infos) Holding(held map[string]bool) Infos {
+	kept := make(Infos, 0, len(infos))
+	for _, info := range infos {
+		if held[info.EventSource] {
+			kept = append(kept, info)
+		}
+	}
+	if len(kept) == 0 {
+		return infos
+	}
+	return kept
+}
+
 // PromptList is the value of the {{SOURCES}} prompt variable: one Markdown
 // list item per source, naming its sources filter value and saying what it
 // holds.
