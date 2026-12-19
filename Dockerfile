@@ -29,7 +29,7 @@ RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache
 # The atlas CLI's community edition, Apache-2.0 like the rest of the image.
 # The default atlas build is under Ariga's commercial terms, which do not
 # allow redistributing it.
-FROM docker.io/arigaio/atlas:1.4.4-community-alpine@sha256:0f643d705f6be6057518cc2c70503bce984bc58094aef1cb544337675af66308 AS atlas
+FROM docker.io/arigaio/atlas:1.4.5-community-alpine@sha256:4dc9352df762b2d4495f34bf13e918eec7410ed0ff4df3357118dc31de08ce43 AS atlas
 
 FROM gcr.io/distroless/static-debian12:nonroot@sha256:afa5c872c891853ca7fcf1f12c3edb23f7eeef36189728842dd51042ff57f7ab
 ARG VERSION=dev
