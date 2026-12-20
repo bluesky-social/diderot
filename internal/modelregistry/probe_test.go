@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -23,6 +24,8 @@ type fakeProvider struct {
 	answer   func(path string, body map[string]any) int
 	// reply is the body of a 200 answer; nil answers {"ok":true}.
 	reply func(path string) string
+	// replyTo, when set, is used in place of reply and also sees the body.
+	replyTo func(path string, body map[string]any) string
 }
 
 // toolCallReply answers each protocol's forced tool call with the call.
@@ -62,6 +65,10 @@ func (f *fakeProvider) serve(t *testing.T) *httptest.Server {
 		status := f.answer(r.URL.Path, body)
 		if status != http.StatusOK {
 			http.Error(w, `{"error":{"message":"upstream says no"}}`, status)
+			return
+		}
+		if f.replyTo != nil {
+			_, _ = w.Write([]byte(f.replyTo(r.URL.Path, body)))
 			return
 		}
 		if f.reply != nil {
@@ -178,8 +185,10 @@ func TestAskTestFallsBackFromResponsesToMessagesOnAGateway(t *testing.T) {
 	learned, err := TestForRole(context.Background(), testProvider(KindOpenAI, server, "/v1"), Model{Provider: "p", ID: "claude:main"}, RoleAsk,
 		TestOptions{Effort: "high"})
 	require.NoError(t, err)
-	assert.Equal(t, []string{"/v1/responses", "/v1/messages"}, fake.paths())
-	body := fake.last().Body
+	// Then the answer format's two requests, which find nothing from a model
+	// that calls no tool.
+	assert.Equal(t, []string{"/v1/responses", "/v1/messages", "/v1/messages", "/v1/messages"}, fake.paths())
+	body := fake.requests[1].Body
 	assert.Equal(t, map[string]any{"type": "adaptive"}, body["thinking"])
 	assert.Equal(t, map[string]any{"effort": "high"}, body["output_config"])
 	assert.NotNil(t, body["tools"])
@@ -195,8 +204,8 @@ func TestAskTestOnResponsesRecordsTheEffortAndTier(t *testing.T) {
 	learned, err := TestForRole(context.Background(), testProvider(KindOpenAI, server, "/v1"), Model{Provider: "p", ID: "gpt"}, RoleAsk,
 		TestOptions{Effort: "medium", ServiceTier: "priority"})
 	require.NoError(t, err)
-	assert.Equal(t, []string{"/v1/responses"}, fake.paths())
-	body := fake.last().Body
+	assert.Equal(t, []string{"/v1/responses", "/v1/responses", "/v1/responses"}, fake.paths(), "Ask's request, then the answer format's two")
+	body := fake.requests[0].Body
 	assert.Equal(t, map[string]any{"effort": "medium"}, body["reasoning"])
 	assert.Equal(t, "priority", body["service_tier"])
 	assert.Equal(t, []Protocol{ProtocolResponses}, learned.Protocols)
@@ -346,6 +355,37 @@ func TestSummaryTestFindsResponsesWhereMessagesIsNotServed(t *testing.T) {
 	assert.Equal(t, ProtocolResponses, protocol)
 }
 
+// A model whose forced Responses answer shows it reasoning, as a reasoning
+// item (Ollama) or as reasoning tokens (OpenAI), gets the default Responses
+// allowance: its summaries' output limit counts that reasoning. One that
+// shows none gets no allowance, and an administrator's value stays.
+func TestSummaryTestFindsTheResponsesAllowance(t *testing.T) {
+	reasoningItem := func(string) string {
+		return `{"status":"completed","output":[{"type":"reasoning","summary":[]},{"type":"function_call","name":"lookup","arguments":"{\"query\":\"OK\"}"}]}`
+	}
+	reasoningTokens := func(string) string {
+		return `{"status":"completed","output":[{"type":"function_call","name":"lookup","arguments":"{\"query\":\"OK\"}"}],"usage":{"output_tokens_details":{"reasoning_tokens":12}}}`
+	}
+	for name, tc := range map[string]struct {
+		reply func(string) string
+		entry Model
+		want  int
+		found bool
+	}{
+		"reasoning item":   {reasoningItem, NewEntry("p", "m"), DefaultReasoningTokenAllowance, true},
+		"reasoning tokens": {reasoningTokens, NewEntry("p", "m"), DefaultReasoningTokenAllowance, true},
+		"no reasoning":     {toolCallReply, NewEntry("p", "m"), 0, false},
+		"administrator's": {reasoningItem,
+			Model{Provider: "p", ID: "m", ResponsesReasoningTokenAllowance: 500, Sources: map[string]Source{FactResponsesAllowance: SourceAdmin}}, 500, false},
+	} {
+		fake := &fakeProvider{answer: servesOnly("/responses"), reply: tc.reply}
+		learned, err := TestForRole(context.Background(), testProvider(KindOpenAI, fake.serve(t), "/v1"), tc.entry, RoleSessionSummaryMap, TestOptions{})
+		require.NoError(t, err, name)
+		assert.Equal(t, tc.want, learned.ResponsesReasoningTokenAllowance, name)
+		assert.Equal(t, tc.found, slices.Contains(found(tc.entry, learned), FactResponsesAllowance), name)
+	}
+}
+
 // A model on a server that speaks Chat Completions alone is summarized on
 // chat: the test sends the forced tool call in the chat shape the model
 // takes.
@@ -487,4 +527,114 @@ func TestTitlesTestDoesNotReadTheAnswer(t *testing.T) {
 	_, err := TestForRole(context.Background(), testProvider(KindOpenAI, server, "/v1"), NewEntry("p", "mini"), RoleTitles, TestOptions{})
 	require.NoError(t, err)
 	assert.Equal(t, float64(testTokens), fake.last().Body["max_output_tokens"])
+}
+
+// hasAnswerFormat reports whether a request asks for a JSON-schema answer,
+// on Responses (text.format) or on Messages (output_config.format).
+func hasAnswerFormat(body map[string]any) bool {
+	if text, ok := body["text"].(map[string]any); ok && text["format"] != nil {
+		return true
+	}
+	config, ok := body["output_config"].(map[string]any)
+	return ok && config["format"] != nil
+}
+
+// formatBlocksTools answers like a server that enforces an answer format on
+// the whole output: with the format it can only write text, and without it
+// it calls the tool.
+func formatBlocksTools(path string, body map[string]any) string {
+	if hasAnswerFormat(body) {
+		return proseReply(path)
+	}
+	return toolCallReply(path)
+}
+
+// The Ask test finds a model whose answer format keeps it from calling
+// tools: it calls the tool when offered it alone, and only writes text once
+// the format is set too.
+func TestAskTestFindsAnAnswerFormatThatBlocksTools(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		serve []string
+		path  string
+	}{
+		{"responses", []string{"/responses"}, "/v1/responses"},
+		{"messages", []string{"/messages"}, "/v1/messages"},
+	} {
+		fake := &fakeProvider{answer: servesOnly(tc.serve...), replyTo: formatBlocksTools}
+		learned, err := TestForRole(context.Background(), testProvider(KindOpenAI, fake.serve(t), "/v1"), NewEntry("p", "local"), RoleAsk, TestOptions{})
+		require.NoError(t, err, tc.name)
+		assert.True(t, learned.AnswerFormatBlocksTools, tc.name)
+		assert.True(t, learned.Learned(FactAnswerFormat), tc.name)
+
+		var withFormat, without int
+		for _, request := range fake.requests {
+			if request.Path != tc.path {
+				continue
+			}
+			assert.NotNil(t, request.Body["tools"], tc.name)
+			assert.Nil(t, request.Body["tool_choice"], "%s: Ask offers tools without forcing one", tc.name)
+			if hasAnswerFormat(request.Body) {
+				withFormat++
+			} else {
+				without++
+			}
+		}
+		assert.Equal(t, 1, withFormat, tc.name)
+		assert.GreaterOrEqual(t, without, 1, tc.name)
+	}
+}
+
+// A model that still calls the tool with the format set, every time it is
+// asked, is not flagged; the test costs formatTestTries requests more than
+// before.
+func TestAskTestKeepsTheFormatForAModelThatStillCallsTools(t *testing.T) {
+	fake := &fakeProvider{answer: servesOnly("/responses"), reply: toolCallReply}
+	learned, err := TestForRole(context.Background(), testProvider(KindOpenAI, fake.serve(t), "/v1"), NewEntry("p", "gpt"), RoleAsk, TestOptions{})
+	require.NoError(t, err)
+	assert.False(t, learned.AnswerFormatBlocksTools)
+	assert.Equal(t, []string{"/v1/responses", "/v1/responses", "/v1/responses", "/v1/responses"}, fake.paths())
+	for _, request := range fake.requests[1:] {
+		assert.True(t, hasAnswerFormat(request.Body))
+	}
+}
+
+// A model that makes the call under the format once, then only answers, is
+// flagged: a small model under a grammar sometimes slips a call out after
+// an empty answer, so one call proves nothing.
+func TestAskTestFlagsAModelThatCallsToolsUnderTheFormatOnlySometimes(t *testing.T) {
+	formatted := 0
+	fake := &fakeProvider{answer: servesOnly("/responses"), replyTo: func(path string, body map[string]any) string {
+		if hasAnswerFormat(body) {
+			formatted++
+			if formatted == 1 {
+				return toolCallReply(path)
+			}
+		}
+		return formatBlocksTools(path, body)
+	}}
+	learned, err := TestForRole(context.Background(), testProvider(KindOpenAI, fake.serve(t), "/v1"), NewEntry("p", "gemma"), RoleAsk, TestOptions{})
+	require.NoError(t, err)
+	assert.True(t, learned.AnswerFormatBlocksTools)
+	assert.Equal(t, 2, formatted)
+}
+
+// A model that calls no tool even without the format tells the test
+// nothing, so it is not flagged.
+func TestAskTestDoesNotFlagAModelThatNeverCallsTools(t *testing.T) {
+	fake := &fakeProvider{answer: servesOnly("/responses"), reply: proseReply}
+	learned, err := TestForRole(context.Background(), testProvider(KindOpenAI, fake.serve(t), "/v1"), NewEntry("p", "small"), RoleAsk, TestOptions{})
+	require.NoError(t, err)
+	assert.False(t, learned.AnswerFormatBlocksTools)
+}
+
+// What an administrator set, the test does not look for.
+func TestAskTestLeavesAStatedAnswerFormatAlone(t *testing.T) {
+	fake := &fakeProvider{answer: servesOnly("/responses"), replyTo: formatBlocksTools}
+	m := Model{Provider: "p", ID: "local", Protocols: []Protocol{ProtocolResponses}}
+	m = m.WithSource(FactAnswerFormat, SourceAdmin)
+	learned, err := TestForRole(context.Background(), testProvider(KindOpenAI, fake.serve(t), "/v1"), m, RoleAsk, TestOptions{})
+	require.NoError(t, err)
+	assert.False(t, learned.AnswerFormatBlocksTools)
+	assert.Equal(t, []string{"/v1/responses"}, fake.paths())
 }

@@ -337,3 +337,144 @@ func TestClaudeBaseURL(t *testing.T) {
 	_, err = claudeBaseURL("https://gateway.example/v1?x=1")
 	require.ErrorContains(t, err, "query or fragment")
 }
+
+// TestNativeClaudeAsksForTheFinalAnswerSchema pins the final answer's JSON
+// schema on Messages, where the Responses text format does not reach: Claude
+// would otherwise answer in prose that decodeFinalResponse rejects. The
+// schema shares output_config with the reasoning effort, so neither may
+// replace the other.
+func TestNativeClaudeAsksForTheFinalAnswerSchema(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name, configured, run string
+		final                 bool
+		wantEffort            any
+	}{
+		{name: "configured effort", configured: "high", final: true, wantEffort: "high"},
+		{name: "run effort", configured: "high", run: "low", final: true, wantEffort: "low"},
+		{name: "provider default effort", final: true},
+		{name: "not the final answer", configured: "high", run: "low", wantEffort: "low"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			requests := make(chan recordedModelRequest, 1)
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				requests <- decodeModelRequest(t, r)
+				w.Header().Set("Content-Type", "application/json")
+				writeClaudeMessage(t, w, map[string]any{
+					"id": "msg_final", "stop_reason": "end_turn",
+					"content": []any{map[string]any{"type": "text", "text": `{"answer":"hi","artifacts":[]}`}},
+				})
+			}))
+			defer server.Close()
+
+			mdl, err := NewModel(context.Background(), ModelConfig{
+				BaseURL: server.URL + "/v1", APIKey: "gateway-token",
+				Model: registryModel(t, "claude-opus-5:main"), MaxTokens: 1024, ReasoningEffort: tc.configured,
+			})
+			require.NoError(t, err)
+			ctx := context.Background()
+			if tc.run != "" {
+				ctx = WithReasoningEffort(ctx, tc.run)
+			}
+			var opts []model.Option
+			if tc.final {
+				opts = append(opts, finalResponseModelOptions()...)
+			}
+			out, err := mdl.Generate(ctx, []*schema.AgenticMessage{NewAgenticUserText("hello")}, opts...)
+			require.NoError(t, err)
+
+			config, _ := (<-requests).body["output_config"].(map[string]any)
+			require.Equal(t, tc.wantEffort, config["effort"])
+			if !tc.final {
+				require.NotContains(t, config, "format")
+				return
+			}
+			format, ok := config["format"].(map[string]any)
+			require.True(t, ok, "the final answer must carry output_config.format")
+			require.Equal(t, "json_schema", format["type"])
+			want, err := json.Marshal(finalResponseSchema())
+			require.NoError(t, err)
+			got, err := json.Marshal(format["schema"])
+			require.NoError(t, err)
+			require.JSONEq(t, string(want), string(got))
+			response, err := decodeFinalResponseMessage(out, false)
+			require.NoError(t, err)
+			require.Equal(t, "hi", response.Answer)
+		})
+	}
+}
+
+// A model whose answer format blocks tools gets the format only on a call
+// that forbids tools (the tool budget's synthesis), where constrained
+// decoding then keeps it from the tool call it would otherwise make. On the
+// other calls of the final answer the format is left off, so it can still
+// research. A model without the flag gets the format on every final call.
+func TestAnswerFormatThatBlocksToolsIsSentOnlyWhenToolsAreForbidden(t *testing.T) {
+	t.Parallel()
+
+	forbidden := model.WithAgenticToolChoice(&schema.AgenticToolChoice{Type: schema.ToolChoiceForbidden})
+	for _, tc := range []struct {
+		name       string
+		id         string
+		blocks     bool
+		forbidden  bool
+		wantFormat bool
+	}{
+		{name: "responses, research call", id: "gpt-5.6-sol:main", blocks: true},
+		{name: "responses, synthesis call", id: "gpt-5.6-sol:main", blocks: true, forbidden: true, wantFormat: true},
+		{name: "responses, unflagged", id: "gpt-5.6-sol:main", wantFormat: true},
+		{name: "messages, research call", id: "claude-opus-5:main", blocks: true},
+		{name: "messages, synthesis call", id: "claude-opus-5:main", blocks: true, forbidden: true, wantFormat: true},
+		{name: "messages, unflagged", id: "claude-opus-5:main", wantFormat: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			requests := make(chan recordedModelRequest, 1)
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				requests <- decodeModelRequest(t, r)
+				w.Header().Set("Content-Type", "application/json")
+				if strings.HasSuffix(r.URL.Path, "/messages") {
+					writeClaudeMessage(t, w, map[string]any{
+						"id": "msg_final", "stop_reason": "end_turn",
+						"content": []any{map[string]any{"type": "text", "text": "hi"}},
+					})
+					return
+				}
+				_, err := w.Write([]byte(`{"id":"resp_1","object":"response","created_at":1,"status":"completed","model":"m","output":[{"type":"message","id":"msg_1","status":"completed","role":"assistant","content":[{"type":"output_text","text":"hi","annotations":[]}]}],"usage":{"input_tokens":1,"output_tokens":1,"total_tokens":2}}`))
+				require.NoError(t, err)
+			}))
+			defer server.Close()
+
+			entry := registryModel(t, tc.id)
+			entry.AnswerFormatBlocksTools = tc.blocks
+			mdl, err := NewModel(context.Background(), ModelConfig{
+				BaseURL: server.URL + "/v1", APIKey: "gateway-token", Model: entry, MaxTokens: 1024, ReasoningEffort: "high",
+			})
+			require.NoError(t, err)
+			opts := finalResponseModelOptions()
+			if tc.forbidden {
+				opts = append(opts, forbidden)
+			}
+			_, err = mdl.Generate(context.Background(), []*schema.AgenticMessage{NewAgenticUserText("hello")}, opts...)
+			require.NoError(t, err)
+
+			body := (<-requests).body
+			var format any
+			if mdl.Protocol() == modelregistry.ProtocolMessages {
+				config, _ := body["output_config"].(map[string]any)
+				require.Equal(t, "high", config["effort"], "the effort stays either way")
+				format = config["format"]
+			} else {
+				text, _ := body["text"].(map[string]any)
+				format = text["format"]
+			}
+			if tc.wantFormat {
+				require.NotNil(t, format)
+			} else {
+				require.Nil(t, format)
+			}
+		})
+	}
+}

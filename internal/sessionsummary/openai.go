@@ -28,13 +28,18 @@ type ResponsesClientConfig struct {
 	// pass ResponsesReasoningEffort when the model's registry entry lists
 	// it.
 	ReasoningEffort string
+	// ReasoningTokenAllowance is the model registry's
+	// responses_reasoning_token_allowance for the model, added to each
+	// stage's limit: max_output_tokens also counts reasoning tokens.
+	ReasoningTokenAllowance int
 }
 
 // ResponsesClient is the ToolClient that speaks OpenAI Responses, forcing
 // the tool with a function tool_choice.
 type ResponsesClient struct {
-	client *llmclient.Client
-	effort string
+	client    *llmclient.Client
+	effort    string
+	allowance int
 }
 
 // NewResponsesClient validates cfg without making a network request.
@@ -45,11 +50,15 @@ func NewResponsesClient(cfg ResponsesClientConfig) (*ResponsesClient, error) {
 	if err != nil {
 		return nil, fmt.Errorf("sessionsummary responses: %w", err)
 	}
-	return &ResponsesClient{client: client, effort: cfg.ReasoningEffort}, nil
+	if cfg.ReasoningTokenAllowance < 0 {
+		return nil, errors.New("sessionsummary responses: reasoning token allowance must not be negative")
+	}
+	return &ResponsesClient{client: client, effort: cfg.ReasoningEffort, allowance: cfg.ReasoningTokenAllowance}, nil
 }
 
 func (r *ResponsesClient) CallTool(ctx context.Context, request ToolRequest) (json.RawMessage, Usage, error) {
-	body := llmclient.NewResponsesToolRequest(request.ModelID, request.System, request.User, int(request.MaxTokens),
+	limit := int(request.MaxTokens) + r.allowance
+	body := llmclient.NewResponsesToolRequest(request.ModelID, request.System, request.User, limit,
 		r.effort, request.ToolName, request.ToolDescription, request.ToolSchema)
 	raw, err := r.client.PostJSON(ctx, "/responses", body, gatewaySummaryMaxResponseBytes)
 	if err != nil {
@@ -61,7 +70,7 @@ func (r *ResponsesClient) CallTool(ctx context.Context, request ToolRequest) (js
 	}
 	usage := Usage{InputTokens: answer.Usage.InputTokens, OutputTokens: answer.Usage.OutputTokens}
 	if answer.Status == "incomplete" && answer.IncompleteDetails.Reason == "max_output_tokens" {
-		return nil, usage, fmt.Errorf("response truncated at max_output_tokens (%d)", request.MaxTokens)
+		return nil, usage, fmt.Errorf("response truncated at max_output_tokens (%d)", limit)
 	}
 	if answer.Status != "completed" {
 		return nil, usage, fmt.Errorf("unexpected response status: %q", answer.Status)

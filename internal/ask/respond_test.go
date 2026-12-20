@@ -61,10 +61,36 @@ func TestDecodeFinalResponseMessageRejectsRefusal(t *testing.T) {
 	msg.ContentBlocks[0].AssistantGenText.OpenAIExtension = &schemaopenai.AssistantGenTextExtension{
 		Refusal: &schemaopenai.OutputRefusal{Reason: "policy"},
 	}
-	_, err := decodeFinalResponseMessage(msg)
+	_, err := decodeFinalResponseMessage(msg, false)
 	require.ErrorContains(t, err, "refused: policy")
 
 	msg.ContentBlocks = append(msg.ContentBlocks, schema.NewContentBlock(&schema.AssistantGenText{Text: `{}`}))
-	_, err = decodeFinalResponseMessage(msg)
+	_, err = decodeFinalResponseMessage(msg, false)
 	require.Error(t, err)
+}
+
+// For a model whose answer format blocks tools, Ask leaves the format off,
+// so the final message may be plain text or JSON the model wrote itself,
+// sometimes in a code fence. The lenient decode keeps the JSON when it is
+// a valid answer and otherwise takes the whole text as the answer.
+func TestDecodeFinalResponseMessageLenient(t *testing.T) {
+	for name, tc := range map[string]struct{ text, want string }{
+		"plain text":    {text: "**Found it.** The fix landed last week.", want: "**Found it.** The fix landed last week."},
+		"json":          {text: `{"answer":"from json","artifacts":[]}`, want: "from json"},
+		"fenced json":   {text: "```json\n{\"answer\":\"fenced\",\"artifacts\":[]}\n```", want: "fenced"},
+		"broken json":   {text: `{"answer": "cut off`, want: `{"answer": "cut off`},
+		"nul in text":   {text: "a\x00b", want: "ab"},
+		"spaces around": {text: "  answer  \n", want: "answer"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			got, err := decodeFinalResponseMessage(NewAgenticAssistantText(tc.text), true)
+			require.NoError(t, err)
+			require.Equal(t, tc.want, got.Answer)
+			require.NotNil(t, got.Artifacts)
+		})
+	}
+	_, err := decodeFinalResponseMessage(NewAgenticAssistantText("  "), true)
+	require.ErrorContains(t, err, "answer is required")
+	_, err = decodeFinalResponseMessage(NewAgenticAssistantText("plain"), false)
+	require.Error(t, err, "without the flag the answer must be the JSON")
 }

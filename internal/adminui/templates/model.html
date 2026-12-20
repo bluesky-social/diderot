@@ -109,6 +109,7 @@
     </fieldset>
     <label class="check"><input type="checkbox" name="images" value="true"{{if .Entry.Images}} checked{{end}}> <span>Accepts images</span><span class="help">Image captions and document extraction send images.</span></label>
     <label class="check"><input type="checkbox" name="service_tier" value="true"{{if .Entry.ServiceTier}} checked{{end}}> <span>Takes a service tier</span><span class="help">On the Responses protocol only.</span></label>
+    <label class="check"><input type="checkbox" name="answer_format_blocks_tools" value="true"{{if .Entry.AnswerFormatBlocksTools}} checked{{end}}> <span>Its answer format blocks tools</span><span class="help">For a server that applies a JSON answer format to the whole output, as Ollama and vLLM do. Ask then sends the format only when it forbids tools, and reads a plain-text answer as the answer.</span></label>
     <div class="field">
       <label for="prompt-cache-retention">Prompt cache retention</label>
       <select id="prompt-cache-retention" name="prompt_cache_retention">{{$retention := .Entry.PromptCacheRetention}}<option value=""{{if not $retention}} selected{{end}}>Not sent</option>{{range .Retentions}}<option value="{{.}}"{{if eq . $retention}} selected{{end}}>{{.}}</option>{{end}}</select>
@@ -120,19 +121,29 @@
       <div class="field">
         <label for="chat-effort">Reasoning effort chat jobs ask for</label>
         <select id="chat-effort" name="chat_effort" aria-describedby="chat-effort-help">{{$chat := .Entry.ChatReasoningEffort}}<option value=""{{if not $chat}} selected{{end}}>Not sent</option>{{range .Efforts}}<option value="{{.}}"{{if eq . $chat}} selected{{end}}>{{.}}</option>{{end}}</select>
-        <p class="help" id="chat-effort-help">Captions, document extraction, thread summaries, and session summaries on chat want an answer and no reasoning: this is sent as <code>reasoning_effort</code>, the least the model offers. A model that reasons anyway needs the allowance below.</p>
-      </div>
-      <div class="field">
-        <label for="allowance">Reasoning token allowance</label>
-        <input id="allowance" name="allowance" inputmode="numeric" value="{{.Entry.ChatReasoningTokenAllowance}}" aria-describedby="allowance-help"{{with index .FieldErrors "allowance"}} aria-invalid="true"{{end}}>
-        <p class="help" id="allowance-help">Added to each chat job's output limit, for a model whose limit also counts its reasoning.</p>
-        {{with index .FieldErrors "allowance"}}<p class="error" role="alert">{{.}}</p>{{end}}
+        <p class="help" id="chat-effort-help">Captions, document extraction, thread summaries, and session summaries on chat want an answer and no reasoning: this is sent as <code>reasoning_effort</code>, the least the model offers. A model that reasons anyway needs the chat reasoning token allowance below.</p>
       </div>
       <div class="field">
         <label for="extra-body">Extra request fields</label>
         <textarea id="extra-body" name="extra_body" class="mono" placeholder="{}" aria-describedby="extra-body-help"{{with index .FieldErrors "extra_body"}} aria-invalid="true"{{end}}>{{.ExtraBody}}</textarea>
         <p class="help" id="extra-body-help">A JSON object added to every chat request for this model, such as a thinking budget.</p>
         {{with index .FieldErrors "extra_body"}}<p class="error" role="alert">{{.}}</p>{{end}}
+      </div>
+    </fieldset>
+    <fieldset class="stack">
+      <legend>Reasoning token allowances</legend>
+      <p class="help">For a model whose output limit also counts its reasoning: added to the fixed limits of the jobs below.</p>
+      <div class="field">
+        <label for="allowance">Chat reasoning token allowance</label>
+        <input id="allowance" name="allowance" inputmode="numeric" value="{{.Entry.ChatReasoningTokenAllowance}}" aria-describedby="allowance-help"{{with index .FieldErrors "allowance"}} aria-invalid="true"{{end}}>
+        <p class="help" id="allowance-help">Captions, document extraction, thread summaries, and session summaries on chat.</p>
+        {{with index .FieldErrors "allowance"}}<p class="error" role="alert">{{.}}</p>{{end}}
+      </div>
+      <div class="field">
+        <label for="responses-allowance">Responses reasoning token allowance</label>
+        <input id="responses-allowance" name="responses_allowance" inputmode="numeric" value="{{.Entry.ResponsesReasoningTokenAllowance}}" aria-describedby="responses-allowance-help"{{with index .FieldErrors "responses_allowance"}} aria-invalid="true"{{end}}>
+        <p class="help" id="responses-allowance-help">Session summaries on Responses. They send effort <code>low</code>, never <code>none</code>, so a model that reasons always does there.</p>
+        {{with index .FieldErrors "responses_allowance"}}<p class="error" role="alert">{{.}}</p>{{end}}
       </div>
     </fieldset>
     {{if and .Changes (not .Stops)}}

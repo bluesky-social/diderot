@@ -476,6 +476,10 @@ func factLabel(fact string) string {
 		return "Takes a service tier"
 	case modelregistry.FactCacheRetention:
 		return "Prompt cache retention"
+	case modelregistry.FactResponsesAllowance:
+		return "Room for reasoning in Responses output"
+	case modelregistry.FactAnswerFormat:
+		return "Its answer format blocks tools"
 	case modelregistry.FactTokenParam:
 		return "Chat output limit field"
 	case modelregistry.FactTemperature:
@@ -499,6 +503,12 @@ func factValue(m modelregistry.Model, fact string) string {
 			return "none"
 		}
 		return text
+	}
+	tokens := func(count int) string {
+		if count == 0 {
+			return "none"
+		}
+		return strconv.Itoa(count) + " tokens"
 	}
 	unsent := func(text string) string {
 		if text == "" {
@@ -524,6 +534,8 @@ func factValue(m modelregistry.Model, fact string) string {
 		return yesNo(m.ServiceTier)
 	case modelregistry.FactCacheRetention:
 		return unsent(m.PromptCacheRetention)
+	case modelregistry.FactAnswerFormat:
+		return yesNo(m.AnswerFormatBlocksTools)
 	case modelregistry.FactTokenParam:
 		if m.ChatTokenParam == "" {
 			return "max_tokens"
@@ -534,10 +546,9 @@ func factValue(m modelregistry.Model, fact string) string {
 	case modelregistry.FactChatEffort:
 		return unsent(m.ChatReasoningEffort)
 	case modelregistry.FactAllowance:
-		if m.ChatReasoningTokenAllowance == 0 {
-			return "none"
-		}
-		return strconv.Itoa(m.ChatReasoningTokenAllowance) + " tokens"
+		return tokens(m.ChatReasoningTokenAllowance)
+	case modelregistry.FactResponsesAllowance:
+		return tokens(m.ResponsesReasoningTokenAllowance)
 	case modelregistry.FactExtraBody:
 		if len(m.ChatExtraBody) == 0 {
 			return "none"

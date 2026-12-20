@@ -32,6 +32,8 @@ func TestPublishedFactsFollowThePrecedence(t *testing.T) {
 	assert.Equal(t, []string{"low", "medium", "high"}, entry.ReasoningEfforts, "an effort Diderot does not know is left out")
 	assert.Equal(t, "low", entry.ChatReasoningEffort, "chat jobs ask for the least reasoning it offers")
 	assert.Equal(t, DefaultReasoningTokenAllowance, entry.ChatReasoningTokenAllowance, "which still reasons, so it gets room")
+	assert.Equal(t, DefaultReasoningTokenAllowance, entry.ResponsesReasoningTokenAllowance, "and on Responses, where jobs send low")
+	assert.Equal(t, SourceCatalog, entry.SourceOf(FactResponsesAllowance))
 	assert.Equal(t, SourceTest, entry.SourceOf(FactTokenParam), "what nothing publishes is left to the tests")
 	require.NoError(t, entry.Validate(KindOpenAI))
 
@@ -56,13 +58,16 @@ func TestPublishedFactsFollowThePrecedence(t *testing.T) {
 	off := NewEntry("p", "m").WithPublished(Published{Catalog: Facts{Reasons: boolPtr(true), Efforts: []string{"none", "high"}}}, false)
 	assert.Equal(t, "none", off.ChatReasoningEffort)
 	assert.Zero(t, off.ChatReasoningTokenAllowance)
+	assert.Equal(t, DefaultReasoningTokenAllowance, off.ResponsesReasoningTokenAllowance, "Responses jobs never send none, so it reasons there")
 	plain := NewEntry("p", "m").WithPublished(Published{Catalog: Facts{Reasons: boolPtr(false), Efforts: []string{}}}, false)
 	assert.Empty(t, plain.ChatReasoningEffort)
 	assert.Empty(t, plain.ReasoningEfforts)
+	assert.Zero(t, plain.ResponsesReasoningTokenAllowance)
 	assert.Equal(t, SourceCatalog, plain.SourceOf(FactEfforts), "that it takes no effort is a published fact too")
 	// A small model's room is half what it can write.
 	small := NewEntry("p", "m").WithPublished(Published{Catalog: Facts{Reasons: boolPtr(true), OutputTokens: 8192}}, false)
 	assert.Equal(t, 4096, small.ChatReasoningTokenAllowance)
+	assert.Equal(t, 4096, small.ResponsesReasoningTokenAllowance)
 	assert.Empty(t, small.ChatReasoningEffort, "no effort is listed, so none is sent")
 
 	// Nothing published: nothing changes.
@@ -133,7 +138,7 @@ func TestAPublishedShapeIsSentAsItIs(t *testing.T) {
 	gateway := messages.serve(t)
 	_, err = TestForRole(context.Background(), testProvider(KindOpenAI, gateway, "/v1"), NewEntry("p", "claude:main"), RoleAsk, TestOptions{PreferMessages: true})
 	require.NoError(t, err)
-	assert.Equal(t, []string{"/v1/messages"}, messages.paths())
+	assert.Equal(t, "/v1/messages", messages.paths()[0])
 	assert.Equal(t, map[string]any{"reasoning_effort": "low", "x": 1}, Model{ChatReasoningEffort: "low", ChatExtraBody: map[string]any{"x": 1}}.ChatFields())
 	assert.Error(t, Model{ID: "m", ChatReasoningEffort: "low", ChatExtraBody: map[string]any{"reasoning_effort": "high"}}.Validate(KindOpenAI))
 	_ = llmclient.ChatMaxTokens

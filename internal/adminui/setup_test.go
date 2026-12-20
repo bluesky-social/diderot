@@ -494,18 +494,25 @@ func TestModelEntryPage(t *testing.T) {
 	w = h.post("/admin/settings/models/model", url.Values{"version": {"2"}, "ref": {"openai/model-a"}, "extra_body": {"[1]"}}, false)
 	assert.Equal(t, http.StatusBadRequest, w.Code)
 	assert.Contains(t, w.Body.String(), "Enter a JSON object")
+	w = h.post("/admin/settings/models/model", url.Values{"version": {"2"}, "ref": {"openai/model-a"}, "responses_allowance": {"-5"}}, false)
+	assert.Equal(t, http.StatusBadRequest, w.Code)
+	assert.Contains(t, w.Body.String(), "Enter a whole number of tokens")
 
 	// Ask uses the model: the page says what the change does to Ask, and
 	// saves nothing until that is confirmed.
 	correction := url.Values{
 		"version": {"2"}, "ref": {"openai/model-a"}, "effort": {"low", "high"}, "omit_temperature": {"true"},
-		"allowance": {"25000"}, "extra_body": {`{"verbosity": "low"}`},
+		"allowance": {"25000"}, "responses_allowance": {"12000"}, "extra_body": {`{"verbosity": "low"}`},
 	}
 	w = h.post("/admin/settings/models/model", correction, false)
 	require.Equal(t, http.StatusUnprocessableEntity, w.Code, w.Body.String())
 	asked := w.Body.String()
 	assert.Contains(t, asked, "This changes what Ask sends, from the next request:")
 	assert.Contains(t, asked, "<li>Sends a temperature: yes becomes no</li>")
+	assert.Contains(t, asked, "<li>Responses reasoning token allowance: 0 becomes 12000</li>")
+	assert.Contains(t, asked, "<li>Chat reasoning token allowance: 0 becomes 25000</li>", "each allowance names its protocol")
+	assert.Contains(t, asked, `<label for="allowance">Chat reasoning token allowance</label>`)
+	assert.Contains(t, asked, `name="responses_allowance" inputmode="numeric" value="12000"`, "the form keeps what was entered")
 	assert.Contains(t, asked, `name="confirm" value="change" required`)
 	assert.Contains(t, asked, `name="omit_temperature" value="true" checked`, "the form keeps what was entered")
 	assert.False(t, h.store.Models().Available[0].ChatOmitTemperature, "nothing is saved")
@@ -517,6 +524,8 @@ func TestModelEntryPage(t *testing.T) {
 	assert.Equal(t, []string{"low", "high"}, entry.ReasoningEfforts)
 	assert.True(t, entry.ChatOmitTemperature)
 	assert.Equal(t, 25000, entry.ChatReasoningTokenAllowance)
+	assert.Equal(t, 12000, entry.ResponsesReasoningTokenAllowance)
+	assert.Equal(t, modelregistry.SourceAdmin, entry.SourceOf(modelregistry.FactResponsesAllowance))
 	assert.Equal(t, map[string]any{"verbosity": "low"}, entry.ChatExtraBody)
 	var action string
 	require.NoError(t, h.pool.QueryRow(context.Background(), `SELECT action FROM admin_audit_log ORDER BY id DESC LIMIT 1`).Scan(&action))

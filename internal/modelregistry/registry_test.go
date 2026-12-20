@@ -99,16 +99,17 @@ func TestValidate(t *testing.T) {
 		kind  Kind
 		want  string
 	}{
-		"blank id":            {Model{ID: " x"}, KindOpenAI, "enter the model's ID"},
-		"anthropic responses": {Model{ID: "c", Protocols: []Protocol{ProtocolResponses}}, KindAnthropic, "does not serve the responses protocol"},
-		"embeddings":          {Model{ID: "e", Protocols: []Protocol{ProtocolEmbeddings}}, KindOpenAI, "does not serve the embeddings protocol"},
-		"repeated protocol":   {Model{ID: "c", Protocols: []Protocol{ProtocolChat, ProtocolChat}}, KindOpenAI, "listed twice"},
-		"unknown effort":      {Model{ID: "c", ReasoningEfforts: []string{"turbo"}}, KindOpenAI, "not a reasoning effort"},
-		"tier without resp":   {Model{ID: "c", Protocols: []Protocol{ProtocolChat}, ServiceTier: true}, KindOpenAI, "service tier"},
-		"bad retention":       {Model{ID: "c", Protocols: []Protocol{ProtocolResponses}, PromptCacheRetention: "1y"}, KindOpenAI, "prompt cache retention"},
-		"reserved extra body": {Model{ID: "c", ChatExtraBody: map[string]any{"model": "x"}}, KindOpenAI, `must not set "model"`},
-		"token param":         {Model{ID: "c", ChatTokenParam: "max"}, KindOpenAI, "max_tokens or max_completion_tokens"},
-		"negative allowance":  {Model{ID: "c", ChatReasoningTokenAllowance: -1}, KindOpenAI, "negative"},
+		"blank id":                     {Model{ID: " x"}, KindOpenAI, "enter the model's ID"},
+		"anthropic responses":          {Model{ID: "c", Protocols: []Protocol{ProtocolResponses}}, KindAnthropic, "does not serve the responses protocol"},
+		"embeddings":                   {Model{ID: "e", Protocols: []Protocol{ProtocolEmbeddings}}, KindOpenAI, "does not serve the embeddings protocol"},
+		"repeated protocol":            {Model{ID: "c", Protocols: []Protocol{ProtocolChat, ProtocolChat}}, KindOpenAI, "listed twice"},
+		"unknown effort":               {Model{ID: "c", ReasoningEfforts: []string{"turbo"}}, KindOpenAI, "not a reasoning effort"},
+		"tier without resp":            {Model{ID: "c", Protocols: []Protocol{ProtocolChat}, ServiceTier: true}, KindOpenAI, "service tier"},
+		"bad retention":                {Model{ID: "c", Protocols: []Protocol{ProtocolResponses}, PromptCacheRetention: "1y"}, KindOpenAI, "prompt cache retention"},
+		"reserved extra body":          {Model{ID: "c", ChatExtraBody: map[string]any{"model": "x"}}, KindOpenAI, `must not set "model"`},
+		"token param":                  {Model{ID: "c", ChatTokenParam: "max"}, KindOpenAI, "max_tokens or max_completion_tokens"},
+		"negative allowance":           {Model{ID: "c", ChatReasoningTokenAllowance: -1}, KindOpenAI, "negative"},
+		"negative Responses allowance": {Model{ID: "c", ResponsesReasoningTokenAllowance: -1}, KindOpenAI, "negative"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			err := tc.model.Validate(tc.kind)
