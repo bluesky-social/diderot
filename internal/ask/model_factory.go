@@ -44,16 +44,25 @@ type ConfiguredModel struct {
 	inner    model.AgenticModel
 	entry    modelregistry.Model
 	protocol modelregistry.Protocol
+	// effort is the reasoning effort the model was built with.
+	effort string
+}
+
+// configuredModelOptions are the call options only ConfiguredModel reads.
+type configuredModelOptions struct {
+	// finalResponse asks a Messages call for the answer as FinalResponse
+	// JSON.
+	finalResponse bool
 }
 
 var _ model.AgenticModel = (*ConfiguredModel)(nil)
 
 func (m *ConfiguredModel) Generate(ctx context.Context, input []*schema.AgenticMessage, opts ...model.Option) (*schema.AgenticMessage, error) {
-	return m.inner.Generate(ctx, input, m.withReasoningEffort(ctx, opts)...)
+	return m.inner.Generate(ctx, input, m.withCallOptions(ctx, opts)...)
 }
 
 func (m *ConfiguredModel) Stream(ctx context.Context, input []*schema.AgenticMessage, opts ...model.Option) (*schema.StreamReader[*schema.AgenticMessage], error) {
-	return m.inner.Stream(ctx, input, m.withReasoningEffort(ctx, opts)...)
+	return m.inner.Stream(ctx, input, m.withCallOptions(ctx, opts)...)
 }
 
 type reasoningEffortContextKey struct{}
@@ -65,31 +74,60 @@ func WithReasoningEffort(ctx context.Context, effort string) context.Context {
 	return context.WithValue(ctx, reasoningEffortContextKey{}, effort)
 }
 
-// withReasoningEffort puts ctx's effort ahead of opts, so a request-scoped
-// override among them still wins.
-func (m *ConfiguredModel) withReasoningEffort(ctx context.Context, opts []model.Option) []model.Option {
+// withCallOptions puts ctx's effort ahead of opts, so a request-scoped
+// override among them still wins. On Messages it also carries the final
+// answer's schema when opts ask for it (finalResponseModelOptions); the
+// Responses client reads that schema from opts itself.
+func (m *ConfiguredModel) withCallOptions(ctx context.Context, opts []model.Option) []model.Option {
 	effort, _ := ctx.Value(reasoningEffortContextKey{}).(string)
-	if effort == "" {
-		return opts
-	}
 	var option model.Option
 	switch m.protocol {
 	case modelregistry.ProtocolResponses:
+		if effort == "" {
+			return opts
+		}
 		option = agenticopenai.WithResponsesReasoning(&openairesponses.ReasoningParam{Effort: openairesponses.ReasoningEffort(effort)})
 	case modelregistry.ProtocolMessages:
-		// The Messages client takes thinking only at construction; per call
-		// it is a body field like the effort itself.
-		thinking, fields := claudeReasoning(effort)
-		fields = maps.Clone(fields)
+		final := model.GetImplSpecificOptions(&configuredModelOptions{}, opts...).finalResponse
+		fields := m.claudeCallFields(effort, final)
 		if fields == nil {
-			fields = map[string]any{}
+			return opts
 		}
-		fields["thinking"] = *thinking
 		option = agenticclaude.WithExtraFields(fields)
 	default:
 		return opts
 	}
 	return append([]model.Option{option}, opts...)
+}
+
+// claudeCallFields returns the body fields a Messages call sets, or nil when
+// the construction's serve. The client takes thinking only at construction,
+// so a call's effort sends it as a body field too; and a call's fields
+// replace the construction's whole set, so a call that sends the schema
+// sends the effort beside it in output_config.
+func (m *ConfiguredModel) claudeCallFields(effort string, final bool) map[string]any {
+	if effort == "" && !final {
+		return nil
+	}
+	fields := map[string]any{}
+	if effort != "" {
+		thinking, extra := claudeReasoning(effort)
+		maps.Copy(fields, extra)
+		fields["thinking"] = *thinking
+	} else {
+		_, extra := claudeReasoning(m.effort)
+		maps.Copy(fields, extra)
+	}
+	if final {
+		config, _ := fields["output_config"].(map[string]any)
+		config = maps.Clone(config)
+		if config == nil {
+			config = map[string]any{}
+		}
+		config["format"] = finalResponseOutputFormat()
+		fields["output_config"] = config
+	}
+	return fields
 }
 
 func (m *ConfiguredModel) ModelID() string { return m.entry.ID }
@@ -161,7 +199,7 @@ func NewModel(ctx context.Context, cfg ModelConfig) (*ConfiguredModel, error) {
 	if err != nil {
 		return nil, fmt.Errorf("model %q (%s): %w", cfg.Model.ID, protocol, err)
 	}
-	return &ConfiguredModel{inner: inner, entry: cfg.Model, protocol: protocol}, nil
+	return &ConfiguredModel{inner: inner, entry: cfg.Model, protocol: protocol, effort: cfg.ReasoningEffort}, nil
 }
 
 func validateModelConfig(cfg ModelConfig) error {

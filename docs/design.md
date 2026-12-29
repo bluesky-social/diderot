@@ -684,7 +684,9 @@ descriptions take their scope wording from the Code search connector's
 fields as the run starts.
 
 The turn ends when the model calls the terminal respond step. Its output is
-constrained JSON, which each surface renders with inline citations.
+constrained JSON, which each surface renders with inline citations. A
+Responses call sends the schema as its text format, and a Messages call as
+`output_config.format`, beside the reasoning effort.
 
 **Tool contract.** Three rules hold for every tool, the investigator's and
 those of configured MCP servers included. They are applied where tools are

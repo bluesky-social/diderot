@@ -337,3 +337,71 @@ func TestClaudeBaseURL(t *testing.T) {
 	_, err = claudeBaseURL("https://gateway.example/v1?x=1")
 	require.ErrorContains(t, err, "query or fragment")
 }
+
+// TestNativeClaudeAsksForTheFinalAnswerSchema pins the final answer's JSON
+// schema on Messages, where the Responses text format does not reach: Claude
+// would otherwise answer in prose that decodeFinalResponse rejects. The
+// schema shares output_config with the reasoning effort, so neither may
+// replace the other.
+func TestNativeClaudeAsksForTheFinalAnswerSchema(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name, configured, run string
+		final                 bool
+		wantEffort            any
+	}{
+		{name: "configured effort", configured: "high", final: true, wantEffort: "high"},
+		{name: "run effort", configured: "high", run: "low", final: true, wantEffort: "low"},
+		{name: "provider default effort", final: true},
+		{name: "not the final answer", configured: "high", run: "low", wantEffort: "low"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			requests := make(chan recordedModelRequest, 1)
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				requests <- decodeModelRequest(t, r)
+				w.Header().Set("Content-Type", "application/json")
+				writeClaudeMessage(t, w, map[string]any{
+					"id": "msg_final", "stop_reason": "end_turn",
+					"content": []any{map[string]any{"type": "text", "text": `{"answer":"hi","artifacts":[]}`}},
+				})
+			}))
+			defer server.Close()
+
+			mdl, err := NewModel(context.Background(), ModelConfig{
+				BaseURL: server.URL + "/v1", APIKey: "gateway-token",
+				Model: registryModel(t, "claude-opus-5:main"), MaxTokens: 1024, ReasoningEffort: tc.configured,
+			})
+			require.NoError(t, err)
+			ctx := context.Background()
+			if tc.run != "" {
+				ctx = WithReasoningEffort(ctx, tc.run)
+			}
+			var opts []model.Option
+			if tc.final {
+				opts = append(opts, finalResponseModelOptions()...)
+			}
+			out, err := mdl.Generate(ctx, []*schema.AgenticMessage{NewAgenticUserText("hello")}, opts...)
+			require.NoError(t, err)
+
+			config, _ := (<-requests).body["output_config"].(map[string]any)
+			require.Equal(t, tc.wantEffort, config["effort"])
+			if !tc.final {
+				require.NotContains(t, config, "format")
+				return
+			}
+			format, ok := config["format"].(map[string]any)
+			require.True(t, ok, "the final answer must carry output_config.format")
+			require.Equal(t, "json_schema", format["type"])
+			want, err := json.Marshal(finalResponseSchema())
+			require.NoError(t, err)
+			got, err := json.Marshal(format["schema"])
+			require.NoError(t, err)
+			require.JSONEq(t, string(want), string(got))
+			response, err := decodeFinalResponseMessage(out)
+			require.NoError(t, err)
+			require.Equal(t, "hi", response.Answer)
+		})
+	}
+}
