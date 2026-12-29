@@ -94,6 +94,18 @@ func TestPromptListIsOneLinePerSource(t *testing.T) {
 	require.Equal(t, "- `zeta_events` — example records.\n- `alpha_events` — example records.", registry.Infos().PromptList())
 }
 
+func TestHoldingKeepsTheSourcesWithEvents(t *testing.T) {
+	infos := NewRegistry(
+		fakeSource{name: "zeta", info: completeInfo("zeta_events")},
+		fakeSource{name: "alpha", info: completeInfo("alpha_events")},
+		fakeSource{name: "beta", info: completeInfo("beta_events")},
+	).Infos()
+	require.Equal(t, []string{"zeta_events", "beta_events"},
+		infos.Holding(map[string]bool{"beta_events": true, "zeta_events": true, "other": true}).EventSources())
+	require.Equal(t, infos, infos.Holding(nil), "an empty corpus keeps every source")
+	require.Equal(t, infos, infos.Holding(map[string]bool{"other": true}))
+}
+
 // backfillingSource is a source with a backfill.
 type backfillingSource struct {
 	fakeSource

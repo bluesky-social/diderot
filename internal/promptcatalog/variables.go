@@ -18,8 +18,8 @@ const (
 	VarOrgName        = "ORG_NAME"
 	VarOrgDescription = "ORG_DESCRIPTION"
 	VarMaxTitleRunes  = "MAX_TITLE_RUNES"
-	// VarSources lists the sources a build indexes, one line each, from
-	// the source registry.
+	// VarSources lists the sources that hold events, one line each, from
+	// the source registry; every source when none does.
 	VarSources = "SOURCES"
 
 	VarSlackWorkspaceName = "SLACK_WORKSPACE_NAME"

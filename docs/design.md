@@ -368,7 +368,9 @@ an administrator has paused them with the switch on the same page.
   Run, and its expand. `cmd/diderot/sources.go` lists the sources once; the
   supervisor, expand, the `retrieve` and `list` tools' `sources` filters,
   actor identity, the setup pages, the caption worker, and the
-  `{{SOURCES}}` prompt variable all read that list. Expand checks every
+  `{{SOURCES}}` prompt variable all read that list. `{{SOURCES}}` names
+  only the sources that hold events, since a model told of an empty source
+  searches it first; the `sources` enum keeps them all. Expand checks every
   event against the caller's scopes before its source reads it; Slack,
   Zendesk and pushed sessions also filter what they return around it.
   [Adding a source](adding-a-source.md) describes the interface.
