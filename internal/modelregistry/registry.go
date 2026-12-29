@@ -177,6 +177,11 @@ type Model struct {
 	// PromptCacheRetention is sent as Responses prompt_cache_retention when
 	// non-empty.
 	PromptCacheRetention string `json:"prompt_cache_retention,omitempty"`
+	// AnswerFormatBlocksTools reports that the model, given Ask's answer
+	// format, applies it to its whole output and so can no longer call a
+	// tool, as servers that enforce a format by constrained decoding do.
+	// Ask then sends the format only on a call that forbids tools.
+	AnswerFormatBlocksTools bool `json:"answer_format_blocks_tools,omitempty"`
 	// Images reports that the model accepts images on Chat Completions,
 	// which captions and PDF pages send.
 	Images bool `json:"images,omitempty"`

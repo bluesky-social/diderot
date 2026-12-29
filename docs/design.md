@@ -684,7 +684,16 @@ descriptions take their scope wording from the Code search connector's
 fields as the run starts.
 
 The turn ends when the model calls the terminal respond step. Its output is
-constrained JSON, which each surface renders with inline citations.
+constrained JSON, which each surface renders with inline citations. A
+Responses call sends the schema as its text format, and a Messages call as
+`output_config.format`, beside the reasoning effort. Some servers (Ollama,
+vLLM) enforce a format by constrained decoding over the whole output, so a
+model sent it can't call a tool. For a model whose entry says its answer
+format blocks tools, the schema goes only on a call that forbids tools (the
+tool budget's synthesis, where it also stops the tool call such a server
+makes despite `tool_choice: "none"`), and the final message is read
+leniently: the JSON answer if the model wrote one, in a code fence or not,
+and otherwise the whole text as the answer, with no artifacts.
 
 **Tool contract.** Three rules hold for every tool, the investigator's and
 those of configured MCP servers included. They are applied where tools are
@@ -870,7 +879,11 @@ listing lacks or a provider without a listing (404 or 405).
 **A job's test.** Saving a model for a job first sends it that job's own
 small request (`modelregistry.TestForRole`) and saves nothing if it fails.
 Ask tries Responses, then Messages, on an OpenAI-compatible provider (a 400
-or 404 moves on); titles send their forced function call with effort `low`,
+or 404 moves on), then asks for a tool call with a JSON answer format set,
+up to three times (a small model under a grammar sometimes slips one call
+out), and, the first time the model doesn't make it, again without the
+format: a model that calls the tool only without it has an answer format
+that blocks tools; titles send their forced function call with effort `low`,
 then without; the session summaries their forced tool call, whose answer
 must carry the call, on the protocol the entry gives them, or, for a model
 that lists none of theirs yet, on Messages, then Responses, then chat (a
@@ -880,7 +893,8 @@ with temperature 0 and then without, moving on only from a 400, and
 captions and PDF extraction send an image. Any other failure ends the test.
 What a test learns goes on the model's **entry** in the `models` row
 (`settings.Models.Available`): the protocols it answers on, the efforts it
-took, whether it takes images, the chat output-limit field (a model that
+took, whether it takes images, whether its answer format blocks tools,
+the chat output-limit field (a model that
 needs `max_completion_tokens` gets a 25,000-token reasoning allowance) and
 temperature. Tests only add: a summary job's test never removes the
 protocol Ask's found. An administrator corrects an entry on its page, and

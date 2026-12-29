@@ -109,6 +109,7 @@
     </fieldset>
     <label class="check"><input type="checkbox" name="images" value="true"{{if .Entry.Images}} checked{{end}}> <span>Accepts images</span><span class="help">Image captions and document extraction send images.</span></label>
     <label class="check"><input type="checkbox" name="service_tier" value="true"{{if .Entry.ServiceTier}} checked{{end}}> <span>Takes a service tier</span><span class="help">On the Responses protocol only.</span></label>
+    <label class="check"><input type="checkbox" name="answer_format_blocks_tools" value="true"{{if .Entry.AnswerFormatBlocksTools}} checked{{end}}> <span>Its answer format blocks tools</span><span class="help">For a server that applies a JSON answer format to the whole output, as Ollama and vLLM do. Ask then sends the format only when it forbids tools, and reads a plain-text answer as the answer.</span></label>
     <div class="field">
       <label for="prompt-cache-retention">Prompt cache retention</label>
       <select id="prompt-cache-retention" name="prompt_cache_retention">{{$retention := .Entry.PromptCacheRetention}}<option value=""{{if not $retention}} selected{{end}}>Not sent</option>{{range .Retentions}}<option value="{{.}}"{{if eq . $retention}} selected{{end}}>{{.}}</option>{{end}}</select>

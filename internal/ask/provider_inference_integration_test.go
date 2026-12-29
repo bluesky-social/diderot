@@ -100,7 +100,7 @@ func TestProviderAskToolRoundTrip(t *testing.T) {
 		"Call diderot_probe exactly once with the requested nonce, then confirm it succeeded.", 4)
 	require.NoError(t, err)
 	iter := agents.HTTP.Run(ctx, []*schema.AgenticMessage{NewAgenticUserText("Use nonce " + nonce + " and then answer.")},
-		adk.WithChatModelOptions([]model.Option{finalResponseModelOption()}))
+		adk.WithChatModelOptions(finalResponseModelOptions()))
 	var final *schema.AgenticMessage
 	for {
 		event, ok := iter.Next()
@@ -120,7 +120,7 @@ func TestProviderAskToolRoundTrip(t *testing.T) {
 	require.True(t, called.Load(), "the model must complete the ordinary tool round")
 	require.NotNil(t, final)
 	require.Empty(t, AgenticMessageToolCalls(final))
-	response, err := decodeFinalResponseMessage(final)
+	response, err := decodeFinalResponseMessage(final, false)
 	gatewayInferenceRequireNoError(t, err, apiKey)
 	require.NotEmpty(t, strings.TrimSpace(response.Answer))
 	require.NotNil(t, response.Artifacts)

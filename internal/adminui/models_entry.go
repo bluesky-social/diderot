@@ -91,6 +91,8 @@ func factTitle(fact string) string {
 		return "whether it takes a service tier"
 	case modelregistry.FactCacheRetention:
 		return "its prompt cache retention"
+	case modelregistry.FactAnswerFormat:
+		return "whether its answer format blocks tools"
 	case modelregistry.FactTokenParam:
 		return "the chat output limit field"
 	case modelregistry.FactTemperature:
@@ -109,6 +111,7 @@ func factTitle(fact string) string {
 // as it was submitted.
 func submittedEntry(entry modelregistry.Model, update setup.ModelEntryUpdate) modelregistry.Model {
 	entry.ReasoningEfforts, entry.ServiceTier, entry.PromptCacheRetention = update.ReasoningEfforts, update.ServiceTier, update.PromptCacheRetention
+	entry.AnswerFormatBlocksTools = update.AnswerFormatBlocksTools
 	entry.Images, entry.ChatOmitTemperature = update.Images, update.ChatOmitTemperature
 	entry.ChatReasoningEffort = update.ChatReasoningEffort
 	entry.ChatTokenParam = ""
@@ -385,6 +388,7 @@ func (s *Server) handleModelEntrySave(w http.ResponseWriter, r *http.Request) {
 		ReasoningEfforts:        r.Form["effort"],
 		ServiceTier:             r.Form.Get("service_tier") == "true",
 		PromptCacheRetention:    r.Form.Get("prompt_cache_retention"),
+		AnswerFormatBlocksTools: r.Form.Get("answer_format_blocks_tools") == "true",
 		Images:                  r.Form.Get("images") == "true",
 		ChatMaxCompletionTokens: r.Form.Get("max_completion_tokens") == "true",
 		ChatOmitTemperature:     r.Form.Get("omit_temperature") == "true",
