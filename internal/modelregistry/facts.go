@@ -50,17 +50,20 @@ const (
 	FactEfforts        = "efforts"
 	FactServiceTier    = "service_tier"
 	FactCacheRetention = "prompt_cache_retention"
+	FactAnswerFormat   = "answer_format"
 	FactTokenParam     = "token_param"
 	FactTemperature    = "temperature"
 	FactChatEffort     = "chat_effort"
 	FactAllowance      = "allowance"
 	FactExtraBody      = "extra_body"
+	// FactResponsesAllowance is ResponsesReasoningTokenAllowance.
+	FactResponsesAllowance = "responses_allowance"
 )
 
 // RequestFacts lists every fact of an entry, in the order pages show them.
 var RequestFacts = []string{
-	FactProtocols, FactImages, FactEfforts, FactServiceTier, FactCacheRetention,
-	FactTokenParam, FactTemperature, FactChatEffort, FactAllowance, FactExtraBody,
+	FactProtocols, FactImages, FactEfforts, FactServiceTier, FactCacheRetention, FactResponsesAllowance,
+	FactAnswerFormat, FactTokenParam, FactTemperature, FactChatEffort, FactAllowance, FactExtraBody,
 }
 
 // SourceOf is where the entry's fact came from; "" for one that was stated
@@ -288,7 +291,7 @@ func QuietEffort(efforts []string) (effort string, stillReasons bool) {
 	return "", true
 }
 
-// allowanceFor is the room a chat job's output limit gets for a model that
+// allowanceFor is the room a job's output limit gets for a model that
 // reasons whatever it is asked: the default, or half the model's output
 // limit when that is less.
 func allowanceFor(outputTokens int) int {
@@ -348,6 +351,16 @@ func (m Model) WithPublished(p Published, all bool) Model {
 			m.ChatReasoningTokenAllowance = allowanceFor(output)
 		}
 		set(FactAllowance, source)
+	}
+	// Responses jobs send at least low, never none, so a model that
+	// reasons always does there.
+	if open(FactResponsesAllowance) {
+		m.ResponsesReasoningTokenAllowance = 0
+		if reasons {
+			_, output := p.Limits()
+			m.ResponsesReasoningTokenAllowance = allowanceFor(output)
+		}
+		set(FactResponsesAllowance, source)
 	}
 	return m
 }

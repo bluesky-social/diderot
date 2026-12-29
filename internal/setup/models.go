@@ -543,15 +543,19 @@ func (s *Service) recordModelsTest(ctx context.Context, actor Actor) {
 // ModelEntryUpdate is an administrator's correction of a model entry: the
 // facts its tests found, and the request fields no test can find.
 type ModelEntryUpdate struct {
-	ReasoningEfforts            []string
-	ServiceTier                 bool
-	PromptCacheRetention        string
-	Images                      bool
-	ChatMaxCompletionTokens     bool
-	ChatReasoningTokenAllowance int
-	ChatOmitTemperature         bool
-	ChatReasoningEffort         string
-	ChatExtraBody               map[string]any
+	ReasoningEfforts     []string
+	ServiceTier          bool
+	PromptCacheRetention string
+	// ResponsesReasoningTokenAllowance is the entry's
+	// ResponsesReasoningTokenAllowance.
+	ResponsesReasoningTokenAllowance int
+	AnswerFormatBlocksTools          bool
+	Images                           bool
+	ChatMaxCompletionTokens          bool
+	ChatReasoningTokenAllowance      int
+	ChatOmitTemperature              bool
+	ChatReasoningEffort              string
+	ChatExtraBody                    map[string]any
 }
 
 // EntryChange is one fact an administrator's correction of a model entry
@@ -582,6 +586,8 @@ func (u ModelEntryUpdate) apply(entry modelregistry.Model) modelregistry.Model {
 	entry.ReasoningEfforts = u.ReasoningEfforts
 	entry.ServiceTier = u.ServiceTier
 	entry.PromptCacheRetention = u.PromptCacheRetention
+	entry.ResponsesReasoningTokenAllowance = u.ResponsesReasoningTokenAllowance
+	entry.AnswerFormatBlocksTools = u.AnswerFormatBlocksTools
 	entry.Images = u.Images
 	entry.ChatTokenParam = ""
 	if u.ChatMaxCompletionTokens {
@@ -638,10 +644,13 @@ func entryChanges(before, after modelregistry.Model) []EntryChange {
 	add(modelregistry.FactImages, "Accepts images", yesNo(before.Images), yesNo(after.Images))
 	add(modelregistry.FactServiceTier, "Takes a service tier", yesNo(before.ServiceTier), yesNo(after.ServiceTier))
 	add(modelregistry.FactCacheRetention, "Prompt cache retention", orNone(before.PromptCacheRetention), orNone(after.PromptCacheRetention))
+	add(modelregistry.FactResponsesAllowance, "Responses reasoning token allowance",
+		strconv.Itoa(before.ResponsesReasoningTokenAllowance), strconv.Itoa(after.ResponsesReasoningTokenAllowance))
+	add(modelregistry.FactAnswerFormat, "Its answer format blocks tools", yesNo(before.AnswerFormatBlocksTools), yesNo(after.AnswerFormatBlocksTools))
 	add(modelregistry.FactTokenParam, "Chat output limit field", param(before), param(after))
 	add(modelregistry.FactTemperature, "Sends a temperature", yesNo(!before.ChatOmitTemperature), yesNo(!after.ChatOmitTemperature))
 	add(modelregistry.FactChatEffort, "Effort chat jobs ask for", orNone(before.ChatReasoningEffort), orNone(after.ChatReasoningEffort))
-	add(modelregistry.FactAllowance, "Reasoning token allowance", strconv.Itoa(before.ChatReasoningTokenAllowance), strconv.Itoa(after.ChatReasoningTokenAllowance))
+	add(modelregistry.FactAllowance, "Chat reasoning token allowance", strconv.Itoa(before.ChatReasoningTokenAllowance), strconv.Itoa(after.ChatReasoningTokenAllowance))
 	add(modelregistry.FactExtraBody, "Extra request fields", body(before), body(after))
 	return changes
 }

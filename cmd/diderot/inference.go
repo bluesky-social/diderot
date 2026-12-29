@@ -830,7 +830,7 @@ func newSummaryStageClient(role modelregistry.Role, model boundModel) (sessionsu
 		}
 		client, err = sessionsummary.NewResponsesClient(sessionsummary.ResponsesClientConfig{
 			BaseURL: endpoint.BaseURL, APIKey: endpoint.APIKey, Auth: endpoint.Auth, Headers: endpoint.Headers,
-			ReasoningEffort: effort,
+			ReasoningEffort: effort, ReasoningTokenAllowance: model.ResponsesReasoningTokenAllowance,
 		})
 	default:
 		client, err = sessionsummary.NewChatClient(sessionsummary.ChatClientConfig{

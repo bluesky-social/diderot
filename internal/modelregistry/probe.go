@@ -76,6 +76,19 @@ const forcedTestTokens = 1024
 
 const testPrompt = "Reply with OK."
 
+// toolTestPrompt asks for a call of functionTool without forcing it, for
+// the Ask test's look at the answer format.
+const toolTestPrompt = "Look up the word OK with the lookup tool before you answer."
+
+// answerTestFormat is a JSON-schema answer format like Ask's.
+func answerTestFormat() map[string]any {
+	return map[string]any{
+		"type": "object", "additionalProperties": false,
+		"properties": map[string]any{"answer": map[string]any{"type": "string"}},
+		"required":   []string{"answer"},
+	}
+}
+
 // TestForRole sends m the requests role makes, on p, and returns m with what
 // the test learned added: the protocol that answered, and for chat the
 // output-limit field and temperature it takes and whether it accepts
@@ -159,6 +172,8 @@ func found(before, after Model) []string {
 	add(FactImages, after.Images != before.Images)
 	add(FactEfforts, !slices.Equal(after.ReasoningEfforts, before.ReasoningEfforts))
 	add(FactServiceTier, after.ServiceTier != before.ServiceTier)
+	add(FactResponsesAllowance, after.ResponsesReasoningTokenAllowance != before.ResponsesReasoningTokenAllowance)
+	add(FactAnswerFormat, after.AnswerFormatBlocksTools != before.AnswerFormatBlocksTools)
 	// The chat shape is found when the model first answers on chat.
 	firstChat := after.Supports(ProtocolChat) && !before.Supports(ProtocolChat)
 	add(FactTokenParam, firstChat || after.ChatTokenParam != before.ChatTokenParam)
@@ -234,6 +249,27 @@ func (t tester) forcedCall(m *Model, protocol Protocol) error {
 // errNoToolCall is a model that answered a forced tool call without making
 // it.
 var errNoToolCall = &TestError{Reason: "it answered without calling the tool the job requires it to call: session summaries need a model that calls tools when told to"}
+
+// reasoned reports whether a Responses answer shows the model reasoning: a
+// reasoning output item, or reasoning tokens counted in its usage. Ollama
+// returns the item and counts no tokens.
+func reasoned(raw []byte) bool {
+	var answer struct {
+		Output []struct{ Type string } `json:"output"`
+		Usage  struct {
+			OutputTokensDetails struct {
+				ReasoningTokens int `json:"reasoning_tokens"`
+			} `json:"output_tokens_details"`
+		} `json:"usage"`
+	}
+	if json.Unmarshal(raw, &answer) != nil {
+		return false
+	}
+	if answer.Usage.OutputTokensDetails.ReasoningTokens > 0 {
+		return true
+	}
+	return slices.ContainsFunc(answer.Output, func(item struct{ Type string }) bool { return item.Type == "reasoning" })
+}
 
 // calledTool reports whether a protocol's answer carries a call to
 // functionTool.
@@ -340,6 +376,14 @@ func (t tester) ask(m *Model, opts TestOptions) error {
 				m.ServiceTier = true
 				m.learn(FactServiceTier)
 			}
+			if m.learnable(FactAnswerFormat) {
+				blocks, err := t.answerFormatBlocksTools(m.ID, protocol, opts)
+				if err != nil {
+					return err
+				}
+				m.AnswerFormatBlocksTools = blocks
+				m.learn(FactAnswerFormat)
+			}
 			addProtocol(m, protocol)
 			return nil
 		}
@@ -353,6 +397,69 @@ func (t tester) ask(m *Model, opts TestOptions) error {
 	return first
 }
 
+// answerFormatBlocksTools reports whether Ask's answer format keeps the
+// model from calling tools. Ask sends the format on every call, and some
+// servers (Ollama, vLLM) enforce it over the whole output by constrained
+// decoding, where the only thing the model may write is the answer. The
+// test asks for a tool call with the format set, formatTestTries times; a
+// model that makes it every time is not blocked. Asking once is not enough:
+// a small model under such a grammar sometimes writes an empty answer and
+// then makes the call anyway, but most of the time it only answers. One
+// that misses the call once is asked again without the format, and is
+// blocked only if it then makes the call: a model that calls no tool either
+// way says nothing about the format.
+func (t tester) answerFormatBlocksTools(model string, protocol Protocol, opts TestOptions) (bool, error) {
+	send := func(format bool) (bool, error) {
+		var path string
+		var body map[string]any
+		if protocol == ProtocolResponses {
+			path = "/responses"
+			body = t.responsesBody(model, functionTool(ProtocolResponses), nil, opts.Effort, opts.ServiceTier, forcedTestTokens)
+			body["input"] = toolTestPrompt
+			if format {
+				body["text"] = map[string]any{"format": map[string]any{
+					"type": "json_schema", "name": "answer", "strict": true, "schema": answerTestFormat(),
+				}}
+			}
+		} else {
+			path = messagesPath(t.provider.Endpoint.BaseURL)
+			body = t.messagesBody(model, functionTool(ProtocolMessages), nil, opts.Effort)
+			body["messages"] = []map[string]any{{"role": "user", "content": toolTestPrompt}}
+			if tokens, _ := body["max_tokens"].(int); tokens < forcedTestTokens {
+				body["max_tokens"] = forcedTestTokens
+			}
+			if format {
+				config := map[string]any{"format": map[string]any{"type": "json_schema", "schema": answerTestFormat()}}
+				if effort, ok := body["output_config"].(map[string]string); ok {
+					for key, value := range effort {
+						config[key] = value
+					}
+				}
+				body["output_config"] = config
+			}
+		}
+		raw, err := t.call(path, body)
+		if err != nil {
+			return false, err
+		}
+		return calledTool(protocol, raw), nil
+	}
+	for range formatTestTries {
+		called, err := send(true)
+		if err != nil {
+			return false, err
+		}
+		if !called {
+			return send(false)
+		}
+	}
+	return false, nil
+}
+
+// formatTestTries is how many times the answer-format test asks a model that
+// keeps calling the tool before it is satisfied the format doesn't block it.
+const formatTestTries = 3
+
 // titles sends the title worker's forced tool call.
 func (t tester) titles(m *Model) error { return t.forcedResponses(m, testTokens, false) }
 
@@ -360,13 +467,18 @@ func (t tester) titles(m *Model) error { return t.forcedResponses(m, testTokens,
 // make on Responses, with effort low when the entry lists it. For a model
 // whose efforts are the test's to find it tries low and then without, and
 // lists low when the model takes it. With called, the answer must carry the
-// tool call.
+// tool call. An answer that shows the model reasoning gives it the default
+// Responses reasoning allowance, where that is the test's to find.
 func (t tester) forcedResponses(m *Model, tokens int, called bool) error {
 	tool, choice := functionTool(ProtocolResponses), forcedChoice(ProtocolResponses)
 	send := func(effort string) error {
 		raw, err := t.responses(m.ID, tool, choice, effort, "", tokens)
 		if err == nil && called && !calledTool(ProtocolResponses, raw) {
 			return errNoToolCall
+		}
+		if err == nil && reasoned(raw) && m.ResponsesReasoningTokenAllowance == 0 && m.learnable(FactResponsesAllowance) {
+			m.ResponsesReasoningTokenAllowance = DefaultReasoningTokenAllowance
+			m.learn(FactResponsesAllowance)
 		}
 		return err
 	}
@@ -526,6 +638,10 @@ func (t tester) chatRequest(m *Model, shape chatShape, images, forced bool) erro
 // responses sends one Responses request offering tool, and forcing it when
 // choice is set.
 func (t tester) responses(model string, tool, choice map[string]any, effort, tier string, tokens int) ([]byte, error) {
+	return t.call("/responses", t.responsesBody(model, tool, choice, effort, tier, tokens))
+}
+
+func (t tester) responsesBody(model string, tool, choice map[string]any, effort, tier string, tokens int) map[string]any {
 	body := map[string]any{
 		"model": model, "input": testPrompt, "max_output_tokens": tokens, "store": false,
 		"tools": []map[string]any{tool},
@@ -539,7 +655,7 @@ func (t tester) responses(model string, tool, choice map[string]any, effort, tie
 	if tier != "" {
 		body["service_tier"] = tier
 	}
-	return t.call("/responses", body)
+	return body
 }
 
 // messages sends one Messages request offering tool, and forcing it when

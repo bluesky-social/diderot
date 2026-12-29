@@ -196,6 +196,32 @@ func TestResponsesRequestForcesTheTool(t *testing.T) {
 	assert.NotContains(t, string(provider.raw), "reasoning", "a model whose entry lists no effort is sent none")
 }
 
+// TestResponsesAllowanceRaisesTheOutputLimit: on Responses max_output_tokens
+// also counts reasoning, so the entry's allowance is added to each stage's
+// limit, and a truncation names the limit that was sent.
+func TestResponsesAllowanceRaisesTheOutputLimit(t *testing.T) {
+	provider := &fakeProvider{body: protocolClients[1].called("record_session_summary", `{"evidence":["a"],"narrative":"n"}`)}
+	client, err := NewResponsesClient(ResponsesClientConfig{
+		BaseURL: provider.serve(t), APIKey: "key", ReasoningEffort: ResponsesReasoningEffort, ReasoningTokenAllowance: 25000,
+	})
+	require.NoError(t, err)
+	bundle := PromptBundle{ReduceSystem: "reduce instructions", LanguageEnum: []string{"go"}, ActivityEnum: []string{"debug"}}
+	_, _, err = ReduceCall(t.Context(), client, bundle, CallOptions{ModelID: "model-b", MaxTokens: 4096}, []ChunkSummary{{Summary: "chunk"}})
+	require.NoError(t, err)
+	var sent struct {
+		MaxOutputTokens int `json:"max_output_tokens"`
+	}
+	require.NoError(t, json.Unmarshal(provider.raw, &sent))
+	assert.Equal(t, 4096+25000, sent.MaxOutputTokens)
+
+	provider.body = `{"status":"incomplete","incomplete_details":{"reason":"max_output_tokens"},"output":[]}`
+	_, _, err = ReduceCall(t.Context(), client, bundle, CallOptions{ModelID: "model-b", MaxTokens: 4096}, []ChunkSummary{{Summary: "chunk"}})
+	require.ErrorContains(t, err, "max_output_tokens (29096)")
+
+	_, err = NewResponsesClient(ResponsesClientConfig{BaseURL: provider.serve(t), APIKey: "key", ReasoningTokenAllowance: -1})
+	require.ErrorContains(t, err, "must not be negative")
+}
+
 func TestChatRequestForcesTheTool(t *testing.T) {
 	provider := &fakeProvider{body: protocolClients[2].called("record_session_summary", `{"evidence":["a"],"narrative":"n"}`)}
 	client, err := NewChatClient(ChatClientConfig{

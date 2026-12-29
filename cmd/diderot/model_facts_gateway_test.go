@@ -220,7 +220,7 @@ func roleRequests(role modelregistry.Role, entry modelregistry.Model) string {
 		say("output limit field", param)
 		say("sends temperature", !entry.ChatOmitTemperature)
 		say("reasoning_effort", entry.ChatReasoningEffort)
-		say("reasoning token allowance", entry.ChatReasoningTokenAllowance)
+		say("chat reasoning token allowance", entry.ChatReasoningTokenAllowance)
 		say("extra request fields", entry.ChatExtraBody)
 		say("images", entry.Images)
 	}

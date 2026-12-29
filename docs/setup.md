@@ -192,8 +192,7 @@ recorded, as **Test models** does.
 given. A model's page shows what its tests found and lets an administrator
 correct it, or set what no test finds: the reasoning efforts it accepts,
 extra fields for its chat requests (a thinking budget, for example), the
-reasoning token allowance added to chat output limits, and Responses prompt
-cache retention.
+the chat and Responses reasoning token allowances added to output limits, and Responses prompt cache retention.
 
 The page, and the Overview, say when something needs attention: a provider
 whose model list fails, a job whose saved model can't be used, or a model

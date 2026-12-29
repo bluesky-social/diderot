@@ -528,13 +528,19 @@ func TestSessionSummaryStagesFollowEachModelsProtocol(t *testing.T) {
 		})
 	}
 
-	// The limit is the stage's, plus the entry's allowance on chat.
-	chat := bound("local", modelregistry.Model{Protocols: all[:1], ChatReasoningTokenAllowance: 100})
+	// The limit is the stage's, plus the entry's allowance for the protocol.
+	chat := bound("local", modelregistry.Model{Protocols: all[:1], ChatReasoningTokenAllowance: 100, ResponsesReasoningTokenAllowance: 200})
 	client, _, err := newSessionSummaryClient(&inferenceModels{summaryMap: chat})
 	require.NoError(t, err)
 	_, _, err = client.CallTool(t.Context(), sessionsummary.ToolRequest{ModelID: "local", MaxTokens: 16, ToolName: "record_probe"})
 	require.NoError(t, err)
 	assert.Equal(t, float64(116), provider.last().Body["max_tokens"])
+	responses := bound("gpt", modelregistry.Model{Protocols: all[:2], ChatReasoningTokenAllowance: 100, ResponsesReasoningTokenAllowance: 200})
+	responsesClient, _, err := newSessionSummaryClient(&inferenceModels{summaryMap: responses})
+	require.NoError(t, err)
+	_, _, err = responsesClient.CallTool(t.Context(), sessionsummary.ToolRequest{ModelID: "gpt", MaxTokens: 16, ToolName: "record_probe"})
+	require.NoError(t, err)
+	assert.Equal(t, float64(216), provider.last().Body["max_output_tokens"])
 
 	// A model that lists none of the protocols is not given a client.
 	_, _, err = newSessionSummaryClient(&inferenceModels{summaryMap: bound("embed", modelregistry.Model{})})
