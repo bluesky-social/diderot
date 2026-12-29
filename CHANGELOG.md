@@ -1,5 +1,15 @@
 # Changelog
 
+## [1.2.3](https://github.com/bluesky-social/diderot/compare/v1.2.2...v1.2.3) (2026-12-29)
+
+
+### Bug Fixes
+
+* **deps:** update busybox:1.38.0 docker digest to 850f8d5 ([#56](https://github.com/bluesky-social/diderot/issues/56)) ([102e3c0](https://github.com/bluesky-social/diderot/commit/102e3c08ef09bf2bc86ed8206012238f433e14d3))
+* **deps:** update docker.io/arigaio/atlas docker tag to v1.4.5 ([#57](https://github.com/bluesky-social/diderot/issues/57)) ([11e37c3](https://github.com/bluesky-social/diderot/commit/11e37c390506a8b5599dce467096881bdadd6c4f))
+* **deps:** update module github.com/aws/smithy-go to v1.30.0 ([#51](https://github.com/bluesky-social/diderot/issues/51)) ([740be91](https://github.com/bluesky-social/diderot/commit/740be91164dbe34fc865a7cd021f17840f50bdbd))
+* **deps:** update qdrant/qdrant docker tag to v1.21.0 ([#58](https://github.com/bluesky-social/diderot/issues/58)) ([1088e44](https://github.com/bluesky-social/diderot/commit/1088e44b400a802715c154521d15dc81010b2f16))
+
 ## [1.2.2](https://github.com/bluesky-social/diderot/compare/v1.2.1...v1.2.2) (2026-12-14)
 
 
