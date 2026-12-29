@@ -18,11 +18,7 @@ func (s *Server) authorizationForGroups(ctx context.Context, groups []string) au
 	s.mu.Lock()
 	authorizer := s.authorizer
 	s.mu.Unlock()
-	principals := make([]authorization.Principal, 0, len(groups))
-	for _, group := range groups {
-		principals = append(principals, authorization.GroupPrincipal(group))
-	}
-	decision, err := authorizer.Resolve(principals)
+	decision, err := authorizer.ResolveGroups(groups)
 	if err != nil {
 		s.logger.WarnContext(ctx, "protected authorization failed", "err", err)
 		return authorization.Decision{}
@@ -56,4 +52,10 @@ func (s *Server) grantScopes(ctx context.Context, scopes []string) []string {
 		return scopes
 	}
 	return grants.GrantScopes(ctx, scopes)
+}
+
+// CanReadModeration checks an explicit group grant for a verified personal identity.
+func (s *Server) CanReadModeration(ctx context.Context, principal *auth.Principal) bool {
+	return principal != nil && principal.Email != "" &&
+		s.authorizationForGroups(ctx, principal.Groups).Allows(authorization.Invoke, authorization.ModerationEventsTool)
 }

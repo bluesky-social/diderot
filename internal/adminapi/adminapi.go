@@ -724,6 +724,11 @@ func (s *Server) handleAsk(w http.ResponseWriter, r *http.Request) {
 	// authed guarantees a principal on this route; email may be empty
 	// (no claim, or unverified while verification is required), which
 	// degrades to no ownership + baseline scopes below.
+	canReadModeration := s.CanReadModeration(r.Context(), operatorFromContext(r.Context()))
+	if canReadModeration {
+		r = r.WithContext(ask.WithModerationAccess(r.Context()))
+		w.Header().Set("Cache-Control", "no-store")
+	}
 	caller := s.askerForRequest(r.Context(), operatorFromContext(r.Context()))
 	var callerEmail string
 	if caller != nil {
@@ -786,7 +791,7 @@ func (s *Server) handleAsk(w http.ResponseWriter, r *http.Request) {
 
 	// Notify when the turn is accepted so failed and canceled turns are visible too.
 	// Slack delivery is detached and must not affect the ask response.
-	if n := s.getAskInvocationNotifier(); n != nil {
+	if n := s.getAskInvocationNotifier(); n != nil && !canReadModeration {
 		go func() {
 			// Reached from every POST /v1/ask on every replica. Recovered
 			// like the MCP ("mcp-notify-invocation") and Slack
@@ -850,6 +855,10 @@ func (s *Server) handleAskArtifact(w http.ResponseWriter, r *http.Request) {
 	if !ok || !requireBackend(w, runner, ask.ErrUnavailable.Error()) {
 		return
 	}
+	canReadModeration := s.CanReadModeration(r.Context(), operatorFromContext(r.Context()))
+	if canReadModeration {
+		r = r.WithContext(ask.WithModerationAccess(r.Context()))
+	}
 	caller := s.askerForRequest(r.Context(), operatorFromContext(r.Context()))
 	callerEmail := ""
 	if caller != nil {
@@ -878,7 +887,11 @@ func (s *Server) handleAskArtifact(w http.ResponseWriter, r *http.Request) {
 	etag := `"` + record.ContentHash + `"`
 	w.Header().Set("Content-Type", record.MediaType)
 	w.Header().Set("X-Content-Type-Options", "nosniff")
-	w.Header().Set("Cache-Control", "private, max-age=3600")
+	if canReadModeration {
+		w.Header().Set("Cache-Control", "no-store")
+	} else {
+		w.Header().Set("Cache-Control", "private, max-age=3600")
+	}
 	w.Header().Set("ETag", etag)
 	w.Header().Set("Content-Disposition", `inline; filename="grafana-panel-`+record.ID.String()+`.png"`)
 	if r.Header.Get("If-None-Match") == etag {

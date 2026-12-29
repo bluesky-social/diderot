@@ -297,6 +297,9 @@ func (p mcpServerProfile) admits(remote *mcp.Tool) bool {
 // checkToolSchema applies a kind's per-tool schema review: a grafana
 // server's alert-rules tool must expose only read operations.
 func checkToolSchema(kind MCPServerKind, remote *mcp.Tool) error {
+	if IsModerationLookupTool(remote.Name) && (kind != MCPServerGeneric || !annotatedReadOnly(remote, true)) {
+		return errors.New("the moderation lookup must come from a generic MCP server and explicitly be read-only and non-destructive")
+	}
 	if kind == MCPServerGrafana && remote.Name == alertRulesToolName {
 		return validateReadOnlyAlertSchema(remote)
 	}

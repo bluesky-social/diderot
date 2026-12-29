@@ -67,7 +67,7 @@ func (worker *Worker) Tick(ctx context.Context) error {
 				   AND btrim(b->'assistant_gen_text'->>'text') <> ''
 				 GROUP BY m.id, m.turn ORDER BY m.turn LIMIT 1
 			 ) a
-			 WHERE s.title IS NULL AND s.title_attempted_at IS NULL
+			 WHERE NOT s.moderation_protected AND s.title IS NULL AND s.title_attempted_at IS NULL
 			 ORDER BY s.created_at, s.id
 			 FOR UPDATE OF s SKIP LOCKED
 			 LIMIT $1

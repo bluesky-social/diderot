@@ -18,6 +18,7 @@ import (
 	"github.com/bluesky-social/diderot/internal/connector/sessionfeed"
 	"github.com/cloudwego/eino/schema"
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 )
 
 var askSessionPage = mustPage("ask_session.html")
@@ -232,7 +233,12 @@ func (s *Server) handleAskSession(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, askListPath+"/"+id.String(), http.StatusSeeOther)
 		return
 	}
-	data, err := s.loadAskSessionWindow(r.Context(), id, fromTurn, toTurn)
+	ctx := r.Context()
+	if s.moderationReader(ctx) {
+		ctx = ask.WithModerationAccess(ctx)
+		w.Header().Set("Cache-Control", "no-store")
+	}
+	data, err := s.loadAskSessionWindow(ctx, id, fromTurn, toTurn)
 	if errors.Is(err, ask.ErrSessionNotFound) {
 		s.renderNotFound(w, r, missingConversation)
 		return
@@ -362,11 +368,14 @@ func (s *Server) loadAskSessionWindow(ctx context.Context, id uuid.UUID, fromTur
 			 WHERE s.surface = 'pagerduty' AND pi.session_id = s.id
 			 LIMIT 1
 		  ) incident ON true
-		 WHERE s.id = $1`, id).Scan(&data.Owner, &data.ChannelID, &channelName, &data.ThreadTS, &title, &surface,
+		 WHERE s.id = $1 AND (NOT s.moderation_protected OR $2)`, id, s.moderationReader(ctx)).Scan(&data.Owner, &data.ChannelID, &channelName, &data.ThreadTS, &title, &surface,
 		&data.Model, &releaseID, &releaseCreated, &releaseBy, &releaseNote, &releaseLegacy,
 		&data.TitleModel, &data.State, &runError, &incomplete,
 		&data.Questions, &data.ToolCalls, &data.InputTokens, &data.OutputTokens, &data.CacheRead, &data.CacheWrite,
 		&tookMS, &reportID, &reportName, &data.Incident)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return data, ask.ErrSessionNotFound
+	}
 	if err != nil {
 		return data, err
 	}

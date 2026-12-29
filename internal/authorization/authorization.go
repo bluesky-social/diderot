@@ -21,6 +21,10 @@ type Resource string
 
 const (
 	Retrieve Action = "retrieve"
+	Invoke   Action = "invoke"
+
+	ModerationLookupToolName          = "atproto_moderation"
+	ModerationEventsTool     Resource = "tool:" + ModerationLookupToolName
 
 	ZendeskCorpus Resource  = "corpus:zendesk"
 	MetricEval    Principal = "service:metric-eval"
@@ -233,6 +237,14 @@ func (authorizer *Authorizer) AllowsPublicChannel(channel string) bool {
 	return authorizer != nil && authorizer.channelRestrictions[channel].AllowPublic
 }
 
+func (authorizer *Authorizer) ResolveGroups(groups []string) (Decision, error) {
+	principals := make([]Principal, 0, len(groups))
+	for _, group := range groups {
+		principals = append(principals, GroupPrincipal(group))
+	}
+	return authorizer.Resolve(principals)
+}
+
 func (authorizer *Authorizer) Resolve(principals []Principal) (Decision, error) {
 	if authorizer == nil || authorizer.enforcer == nil {
 		return Decision{}, nil
@@ -269,6 +281,9 @@ func validPrincipal(principal Principal) bool {
 }
 
 func validPermission(permission Permission) bool {
+	if permission.Action == Invoke {
+		return permission.Resource == ModerationEventsTool
+	}
 	kind, name, found := strings.Cut(string(permission.Resource), ":")
 	if !found || !identifier.MatchString(name) {
 		return false
