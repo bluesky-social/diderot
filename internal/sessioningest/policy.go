@@ -25,6 +25,7 @@
 package sessioningest
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
@@ -161,7 +162,9 @@ func LoadPolicyFile(path string) (Policy, []byte, error) {
 	var holder struct {
 		SessionIngest Policy `yaml:"sessionIngest"`
 	}
-	if err := yaml.Unmarshal(raw, &holder); err != nil {
+	decoder := yaml.NewDecoder(bytes.NewReader(raw))
+	decoder.KnownFields(true)
+	if err := decoder.Decode(&holder); err != nil {
 		return Policy{}, nil, fmt.Errorf("sessioningest: parse policy %q: %w", path, err)
 	}
 	p := holder.SessionIngest
