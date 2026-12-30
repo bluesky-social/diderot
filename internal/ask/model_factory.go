@@ -229,6 +229,7 @@ func newClaudeModel(ctx context.Context, cfg ModelConfig) (*agenticclaude.Model,
 	if err != nil {
 		return nil, fmt.Errorf("messages: %w", err)
 	}
+	cacheControl := anthropic.NewCacheControlEphemeralParam()
 	claudeConfig := &agenticclaude.Config{
 		BaseURL:        baseURL,
 		Model:          cfg.Model.ID,
@@ -237,6 +238,10 @@ func newClaudeModel(ctx context.Context, cfg ModelConfig) (*agenticclaude.Model,
 		RequestTimeout: timeout,
 		Thinking:       thinking,
 		ExtraFields:    extraFields,
+		// A turn resends its whole history on every call, so caching the
+		// prefix up to the last block lets each call pay full input price
+		// only for what the previous call didn't send.
+		CacheControl: &cacheControl,
 	}
 	// The Anthropic SDK sends APIKey as x-api-key and AuthToken as a bearer.
 	if auth == llmclient.AuthXAPIKey {

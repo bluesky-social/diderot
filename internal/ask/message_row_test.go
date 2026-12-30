@@ -223,6 +223,8 @@ func TestEncodeAgenticMessageRowStillRejectsArbitraryExtra(t *testing.T) {
 		{einoMessageIDExtraKey: "run-message-123", "provider_payload": true},
 		{einoMessageIDExtraKey: ""},
 		{einoMessageIDExtraKey: 123},
+		{claudeCacheWriteExtraKey: 300, "provider_payload": true},
+		{claudeCacheWriteExtraKey: "300"},
 	} {
 		msg := NewAgenticAssistantText("done")
 		msg.Extra = extra

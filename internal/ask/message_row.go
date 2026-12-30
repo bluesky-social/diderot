@@ -33,6 +33,13 @@ type messageRow struct {
 // this package in sync with an Eino upgrade.
 const einoMessageIDExtraKey = "_eino_msg_id"
 
+// claudeCacheWriteExtraKey is where the native Claude adapter puts a call's
+// newly cached input count, which it also reports in the token usage the row
+// stores. The adapter does not export it; the caching test runs a real
+// adapter response through encodeAgenticMessageRow, so a renamed key fails
+// there.
+const claudeCacheWriteExtraKey = "_eino_claude_cache_creation_input_tokens"
+
 // encodeAgenticMessageRow encodes msg for persistence, deriving the
 // denormalized role and nullable token columns from the AgenticMessage.
 // Negative token counts and values that overflow int32 are rejected; user rows
@@ -82,12 +89,35 @@ func encodeAgenticMessageRow(msg *schema.AgenticMessage) (messageRow, error) {
 	row.InputTokens = input
 	row.OutputTokens = output
 	row.CacheReadTokens = cacheRead
+	if usage.PromptTokenDetails.CacheWriteTokens > 0 {
+		cacheWrite, err := tokenCountInt32("cache write", usage.PromptTokenDetails.CacheWriteTokens)
+		if err != nil {
+			return messageRow{}, err
+		}
+		row.CacheWriteTokens = cacheWrite
+	}
 	return row, nil
 }
 
+// transientExtra reports whether an Extra entry is meaningful only within one
+// run: Eino's message ID, and the Claude adapter's copy of the newly cached
+// input count that the token usage already carries. An entry under either key
+// with an unexpected value is not, so validation still rejects it.
+func transientExtra(key string, value any) bool {
+	switch key {
+	case einoMessageIDExtraKey:
+		id, ok := value.(string)
+		return ok && id != ""
+	case claudeCacheWriteExtraKey:
+		_, ok := value.(int)
+		return ok
+	}
+	return false
+}
+
 // agenticMessageForPersistence returns a non-mutating durable projection of an
-// Eino message. It removes Eino's run-local message ID and transient native
-// Claude response/text extensions, and it strips any embedded NUL byte
+// Eino message. It removes the run-local Extra entries (transientExtra) and
+// transient native Claude response/text extensions, and it strips any embedded NUL byte
 // (U+0000) from the message's text fields. Claude replay-critical state is
 // carried by ordinary bounded fields instead: Reasoning.Signature and
 // function call/result CallID values remain untouched.
@@ -118,9 +148,12 @@ func agenticMessageForPersistence(msg *schema.AgenticMessage) *schema.AgenticMes
 	if msg == nil {
 		return msg
 	}
-	stripMessageID := false
-	if id, ok := msg.Extra[einoMessageIDExtraKey].(string); ok && id != "" {
-		stripMessageID = true
+	stripExtra := false
+	for key, value := range msg.Extra {
+		if transientExtra(key, value) {
+			stripExtra = true
+			break
+		}
 	}
 	stripClaudeMeta := msg.ResponseMeta != nil && msg.ResponseMeta.ClaudeExtension != nil
 	stripClaudeText := false
@@ -133,21 +166,21 @@ func agenticMessageForPersistence(msg *schema.AgenticMessage) *schema.AgenticMes
 			hasNUL = true
 		}
 	}
-	if !stripMessageID && !stripClaudeMeta && !stripClaudeText && !hasNUL {
+	if !stripExtra && !stripClaudeMeta && !stripClaudeText && !hasNUL {
 		return msg
 	}
 
 	cp := *msg
-	if stripMessageID {
-		if len(msg.Extra) == 1 {
-			cp.Extra = nil
-		} else {
-			cp.Extra = make(map[string]any, len(msg.Extra)-1)
-			for key, value := range msg.Extra {
-				if key != einoMessageIDExtraKey {
-					cp.Extra[key] = value
-				}
+	if stripExtra {
+		cp.Extra = nil
+		for key, value := range msg.Extra {
+			if transientExtra(key, value) {
+				continue
 			}
+			if cp.Extra == nil {
+				cp.Extra = make(map[string]any, len(msg.Extra))
+			}
+			cp.Extra[key] = value
 		}
 	}
 	if stripClaudeMeta {

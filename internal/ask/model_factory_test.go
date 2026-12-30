@@ -314,6 +314,58 @@ func TestNativeClaudeSupportsForcedFunctionTool(t *testing.T) {
 	require.Equal(t, "toolu_forced", AgenticMessageToolCalls(out)[0].CallID)
 }
 
+// TestNativeClaudeCachesThePromptPrefix: every Messages call asks the
+// provider to cache the prompt up to its last block, and the cached and
+// newly cached input the provider reports reach the call's token usage.
+func TestNativeClaudeCachesThePromptPrefix(t *testing.T) {
+	t.Parallel()
+
+	requests := make(chan recordedModelRequest, 1)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests <- decodeModelRequest(t, r)
+		w.Header().Set("Content-Type", "application/json")
+		writeClaudeMessage(t, w, map[string]any{
+			"id": "msg_cached", "stop_reason": "end_turn",
+			"content": []any{map[string]any{"type": "text", "text": "hi"}},
+			"usage": map[string]any{
+				"input_tokens": 12, "cache_read_input_tokens": 9000,
+				"cache_creation_input_tokens": 300, "output_tokens": 4,
+			},
+		})
+	}))
+	defer server.Close()
+
+	mdl, err := NewModel(context.Background(), ModelConfig{
+		BaseURL: server.URL + "/v1", APIKey: "gateway-token",
+		Model: registryModel(t, "claude-opus-5:main"), MaxTokens: 256,
+	})
+	require.NoError(t, err)
+	out, err := mdl.Generate(context.Background(), []*schema.AgenticMessage{NewAgenticUserText("hello")})
+	require.NoError(t, err)
+
+	req := <-requests
+	require.Equal(t, map[string]any{"type": "ephemeral"}, req.body["cache_control"])
+
+	require.NotNil(t, out.ResponseMeta)
+	usage := out.ResponseMeta.TokenUsage
+	require.NotNil(t, usage)
+	require.Equal(t, 9312, usage.PromptTokens, "prompt tokens count cached and newly cached input too")
+	require.Equal(t, 9000, usage.PromptTokenDetails.CachedTokens)
+	require.Equal(t, 300, usage.PromptTokenDetails.CacheWriteTokens)
+
+	// Ask stores every assistant message, so the adapter's own copy of the
+	// newly cached count must not stop this one from being stored.
+	row, err := encodeAgenticMessageRow(out)
+	require.NoError(t, err)
+	require.NotNil(t, row.CacheReadTokens)
+	require.EqualValues(t, 9000, *row.CacheReadTokens)
+	require.NotNil(t, row.CacheWriteTokens)
+	require.EqualValues(t, 300, *row.CacheWriteTokens)
+	// A follow-up replays the stored row, which is checked against its JSON.
+	_, err = decodeAgenticMessageRow(row)
+	require.NoError(t, err)
+}
+
 type recordedModelRequest struct {
 	path   string
 	header http.Header
