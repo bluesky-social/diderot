@@ -1,11 +1,9 @@
 # Setup
 
 A fresh install starts in **setup**: ingestion and embedding run, `/v1/ask`
-and MCP `ask` are limited to administrators, Slack replies with a setup
-notice, and scheduled reports and PagerDuty investigations wait. **Discord
-Ask is not gated**: keep it off on each Discord server until you are ready
-for members to ask questions, and disable it separately if you return to
-setup. Until the install goes live, `/admin` opens on the setup checklist at
+and MCP `ask` are limited to administrators, Slack and Discord reply with a
+setup notice, and scheduled reports and PagerDuty investigations wait. Until
+the install goes live, `/admin` opens on the setup checklist at
 `/admin/settings`. When every required step is done, an administrator goes
 live.
 
@@ -227,11 +225,10 @@ live and when. Until then:
 - `/v1/ask` and the `/mcp` `ask` tool admit administrators only.
   Everyone else gets "Diderot is still being set up" (HTTP 503, or the tool's
   error).
-- Slack answers every mention or DM with the same notice, administrators
-  included: a Slack user carries no Diderot groups, so administrators try Ask
-  over MCP or the API during setup.
+- Slack and Discord answer every mention, DM, or `/ask` with the same notice,
+  administrators included: chat users carry no Diderot groups, so
+  administrators try Ask over MCP or the API during setup.
 - Scheduled reports and PagerDuty investigations do not run; their work waits.
-- Discord Ask currently does not check the setup gate.
 
 Retrieval (`/v1/retrieve`, `/v1/list`, `/v1/expand-chunk`, and the MCP
 corpus tools), ingestion, embedding, and the admin UI work throughout.

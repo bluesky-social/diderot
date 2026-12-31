@@ -976,20 +976,19 @@ func (s *DBSink) deletePatternTx(ctx context.Context, source, externalIDPrefix, 
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 
-	// LIKE with an escaped literal prefix + ESCAPE '\'. The pattern
-	// (<prefix> || '%') is safe because escapeLike quotemines
-	// backslash, %, and _ in the caller-supplied prefix.
+	// Prefix match via the ^@ operator so parameterized queries use the
+	// SP-GiST index (idx_events_external_id_prefix) even under pgx generic plans.
 	rows, err := tx.Query(ctx, `
 		UPDATE events
 		   SET deleted    = true,
 		       body       = '',
 		       title      = NULL,
 		       updated_at = now()
-		 WHERE source = $1 AND external_id LIKE $2 || '%' ESCAPE '\'
+		 WHERE source = $1 AND external_id ^@ $2
 		   AND ($3 = '' OR raw->>'event_kind' = $3)
 		   AND deleted = false
 		RETURNING id
-	`, source, escapeLike(externalIDPrefix), eventKind)
+	`, source, externalIDPrefix, eventKind)
 	if err != nil {
 		return DeleteResult{}, nil, fmt.Errorf("events: pattern tombstone rows: %w", err)
 	}
@@ -1045,7 +1044,7 @@ func (s *DBSink) Rescope(ctx context.Context, source, externalIDPrefix, scope st
 		WITH changed AS (
 			UPDATE events
 			   SET scope = $3, updated_at = now()
-			 WHERE source = $1 AND starts_with(external_id, $2)
+			 WHERE source = $1 AND external_id ^@ $2
 			   AND deleted = false AND scope <> $3
 			RETURNING id
 		), queued AS (
@@ -1078,17 +1077,6 @@ func (s *DBSink) ExternalIDs(ctx context.Context, source string) ([]string, erro
 		return nil, fmt.Errorf("events: external ids: %w", err)
 	}
 	return ids, nil
-}
-
-// escapeLike escapes LIKE metacharacters so a caller-supplied literal
-// can be prefix-matched via LIKE ... ESCAPE '\' without acting as a
-// wildcard. Backslash itself is escaped first so the remaining
-// replacements stay unambiguous.
-func escapeLike(s string) string {
-	s = strings.ReplaceAll(s, `\`, `\\`)
-	s = strings.ReplaceAll(s, `%`, `\%`)
-	s = strings.ReplaceAll(s, `_`, `\_`)
-	return s
 }
 
 // insertChunks writes the new chunk rows for an event. Called inside

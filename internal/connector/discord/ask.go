@@ -14,6 +14,8 @@ import (
 
 	"github.com/bluesky-social/diderot/internal/ask"
 	"github.com/bluesky-social/diderot/internal/askchat"
+	"github.com/bluesky-social/diderot/internal/retrieve"
+	"github.com/bluesky-social/diderot/internal/settings"
 	"github.com/bluesky-social/diderot/internal/source"
 	"github.com/bluesky-social/diderot/internal/worker"
 )
@@ -27,9 +29,17 @@ type AskRouter interface {
 	SlackSessionState(ctx context.Context, channelID, threadTS string) (known bool, contextThrough time.Time, err error)
 }
 
+// AskGate reports whether Ask may answer a non-administrator (false while
+// the deployment is still in setup).
+type AskGate interface {
+	AskAllowed(admin bool) bool
+}
+
 // Ask is what a Run needs to answer in Discord.
 type Ask struct {
 	Router AskRouter
+	// AskGate blocks non-admin Ask during setup; nil leaves Ask open.
+	AskGate AskGate
 	// Summarizer writes thread summaries; nil says no model is chosen for
 	// them.
 	Summarizer *askchat.Summarizer
@@ -56,7 +66,8 @@ const (
 	notAThread     = "Summarize a message in a thread, or the message a thread started from."
 	noSummaries    = "Thread summaries aren't set up: an administrator chooses a model for them on Diderot's Models page."
 	summaryPrivate = "Not everyone who can see this channel can read its history, so I can only summarize it privately."
-	cannotRead     = "You can't read this channel's history, so I can't summarize it for you."
+	cannotRead          = "You can't read this channel's history, so I can't summarize it for you."
+	settingsSetupNotice = settings.SetupNotice
 )
 
 // asker answers in Discord for one Run: it routes mentions, direct
@@ -66,6 +77,7 @@ type asker struct {
 	deps       source.Deps
 	r          *reader
 	router     AskRouter
+	askGate    AskGate
 	summarizer *askchat.Summarizer
 	surface    *surface
 	engine     *askchat.Engine
@@ -126,7 +138,7 @@ func newAsker(run context.Context, client *Client, deps source.Deps, r *reader, 
 	s := newSurface(client, app.ID, self.ID, deps.Logger)
 	answers := &askchat.AnswerStore{Pool: deps.Pool}
 	return &asker{
-		client: client, deps: deps, r: r, router: a.Router, summarizer: a.Summarizer,
+		client: client, deps: deps, r: r, router: a.Router, askGate: a.AskGate, summarizer: a.Summarizer,
 		surface: s, answers: answers, self: self, appID: app.ID, logger: deps.Logger, run: run,
 		engine: &askchat.Engine{
 			Surface: s, Ask: askchat.NewRouter(a.Router), Answers: answers,
@@ -250,6 +262,10 @@ func (a *asker) onMention(m message) {
 		a.replyTo(ctx, m, offInChannel)
 		return
 	}
+	if a.askGate != nil && !a.askGate.AskAllowed(false) {
+		a.replyTo(ctx, m, settingsSetupNotice)
+		return
+	}
 	if !a.claim(ctx, m.ChannelID, m.ID) {
 		return
 	}
@@ -328,6 +344,10 @@ func (a *asker) onDirectMessage(m message) {
 		a.replyTo(ctx, m, offInDMs)
 		return
 	}
+	if a.askGate != nil && !a.askGate.AskAllowed(false) {
+		a.replyTo(ctx, m, settingsSetupNotice)
+		return
+	}
 	if !a.claim(ctx, m.ChannelID, m.ID) {
 		return
 	}
@@ -369,7 +389,25 @@ func (a *asker) answer(ctx context.Context, m message, question, place, parentID
 		}
 		return
 	}
-	scopes := heard.Scopes
+	scopes := slices.Clone(heard.Scopes)
+	// Expand source-granted Discord channel scopes before hashing sessionKey
+	// so restricting a chosen channel's Diderot visibility (e.g. from internal
+	// to a policy scope) changes the session key instead of replaying prior
+	// turns that read from that channel.
+	granted, err := (Connector{}).GrantScopes(ctx, a.deps, scopes)
+	if err != nil {
+		a.logger.Warn("discord ask: reading source scope grants failed", "channel", place, "err", err)
+		a.surface.MarkQuestion(ctx, place, m.ID, askchat.MarkStopped)
+		if _, err := a.surface.post(ctx, askchat.Conversation{Place: place}, accessUnknown); err != nil {
+			a.logger.Warn("discord ask: reply failed", "channel", place, "err", err)
+		}
+		return
+	}
+	for _, s := range granted {
+		if !slices.Contains(scopes, s) {
+			scopes = append(scopes, s)
+		}
+	}
 	key := scopes
 	if heard.ReadsHistory {
 		key = append(slices.Clone(scopes), "thread-history")
@@ -394,11 +432,16 @@ func (a *asker) answer(ctx context.Context, m message, question, place, parentID
 		}
 		threadContext = tc
 	}
+	var exclude []retrieve.Conversation
+	if inThread && m.GuildID != "" && parentID != "" {
+		exclude = []retrieve.Conversation{{Source: ConnectorName, ThreadID: prefix(m.GuildID, parentID) + place}}
+	}
 	a.engine.RunTurn(ctx, askchat.Question{
 		Conversation: conv, MessageID: m.ID, AskerID: m.Author.ID,
 		Text: question, Title: question,
 		ThreadContext: threadContext, ContextThrough: contextThrough,
 		Asker: askerInfo(m.Author, m.Member), AllowedScopes: scopes,
+		ExcludeConversations: exclude,
 	})
 }
 

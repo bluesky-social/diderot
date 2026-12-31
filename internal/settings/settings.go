@@ -237,8 +237,10 @@ type Store struct {
 
 	mu         sync.RWMutex
 	org        OrgRow
-	models     ModelsRow
-	connectors map[string]cachedConnector
+	models          ModelsRow
+	connectors      map[string]cachedConnector
+	familyEpoch     uint64
+	deletedVersions map[string]int64
 
 	sessionSummaries SessionSummariesRow
 }
@@ -246,9 +248,10 @@ type Store struct {
 // cachedConnector is one connector row as of its version, with its settings
 // resolved when it is enabled. err is why resolution failed.
 type cachedConnector struct {
-	row      Row
-	resolved Resolved
-	err      error
+	row        Row
+	resolved   Resolved
+	err        error
+	localEpoch uint64
 }
 
 // NewStore returns a store with an empty cache; call Load before serving.
@@ -256,7 +259,13 @@ func NewStore(pool *pgxpool.Pool, logger *slog.Logger) *Store {
 	if logger == nil {
 		logger = slog.Default()
 	}
-	return &Store{pool: pool, logger: logger, now: time.Now, connectors: map[string]cachedConnector{}}
+	return &Store{
+		pool:            pool,
+		logger:          logger,
+		now:             time.Now,
+		connectors:      map[string]cachedConnector{},
+		deletedVersions: map[string]int64{},
+	}
 }
 
 // WithConnectors adds the registered connectors and the way to read their
@@ -326,6 +335,9 @@ func (s *Store) Run(ctx context.Context, interval time.Duration) {
 }
 
 func (s *Store) refresh(ctx context.Context, all bool) error {
+	s.mu.RLock()
+	startEpoch := s.familyEpoch
+	s.mu.RUnlock()
 	rows, err := s.pool.Query(ctx, `SELECT connector, version FROM connector_settings`)
 	if err != nil {
 		return fmt.Errorf("settings: list versions: %w", err)
@@ -387,7 +399,7 @@ func (s *Store) refresh(ctx context.Context, all bool) error {
 		}
 		s.storeConnector(def, row)
 	}
-	return s.refreshFamily(ctx, versions, all)
+	return s.refreshFamily(ctx, versions, startEpoch, all)
 }
 
 // storeOrg caches row unless the cache already holds a newer version.
@@ -421,7 +433,13 @@ func (s *Store) storeConnector(def Definition, row Row) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if delVer, deleted := s.deletedVersions[row.Connector]; deleted && row.Version <= delVer {
+		return
+	}
 	if current, ok := s.connectors[row.Connector]; !ok || row.Version >= current.row.Version {
+		if ok {
+			entry.localEpoch = current.localEpoch
+		}
 		s.connectors[row.Connector] = entry
 	}
 }

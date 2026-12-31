@@ -41,22 +41,35 @@ type ModelConfig struct {
 // ConfiguredModel is an AgenticModel plus the resolved protocol information
 // needed by protocol-adjacent callers such as the readiness probe.
 type ConfiguredModel struct {
-	inner    model.AgenticModel
-	entry    modelregistry.Model
-	protocol modelregistry.Protocol
+	inner         model.AgenticModel
+	entry         modelregistry.Model
+	protocol      modelregistry.Protocol
+	defaultEffort string
 }
 
 var _ model.AgenticModel = (*ConfiguredModel)(nil)
 
 func (m *ConfiguredModel) Generate(ctx context.Context, input []*schema.AgenticMessage, opts ...model.Option) (*schema.AgenticMessage, error) {
-	return m.inner.Generate(ctx, input, m.withReasoningEffort(ctx, opts)...)
+	return m.inner.Generate(ctx, input, m.withCallOptions(ctx, opts)...)
 }
 
 func (m *ConfiguredModel) Stream(ctx context.Context, input []*schema.AgenticMessage, opts ...model.Option) (*schema.StreamReader[*schema.AgenticMessage], error) {
-	return m.inner.Stream(ctx, input, m.withReasoningEffort(ctx, opts)...)
+	return m.inner.Stream(ctx, input, m.withCallOptions(ctx, opts)...)
 }
 
 type reasoningEffortContextKey struct{}
+
+// askCallOptions carries provider-neutral call options translated by
+// ConfiguredModel into the active adapter's wire format.
+type askCallOptions struct {
+	finalResponseSchema map[string]any
+}
+
+func withFinalResponseSchema(schema map[string]any) model.Option {
+	return model.WrapImplSpecificOptFn(func(o *askCallOptions) {
+		o.finalResponseSchema = schema
+	})
+}
 
 // WithReasoningEffort sets the reasoning effort of every Ask model call made
 // with ctx, the root's and its observability child's. AskService sets it
@@ -65,31 +78,56 @@ func WithReasoningEffort(ctx context.Context, effort string) context.Context {
 	return context.WithValue(ctx, reasoningEffortContextKey{}, effort)
 }
 
-// withReasoningEffort puts ctx's effort ahead of opts, so a request-scoped
-// override among them still wins.
-func (m *ConfiguredModel) withReasoningEffort(ctx context.Context, opts []model.Option) []model.Option {
+// withCallOptions translates context reasoning effort and provider-neutral Ask
+// call options (such as structured terminal output schema) into the active
+// protocol's adapter options. Effort options go ahead of opts so a
+// request-scoped override among opts still wins.
+func (m *ConfiguredModel) withCallOptions(ctx context.Context, opts []model.Option) []model.Option {
 	effort, _ := ctx.Value(reasoningEffortContextKey{}).(string)
-	if effort == "" {
-		return opts
-	}
-	var option model.Option
+	callOpts := model.GetImplSpecificOptions(&askCallOptions{}, opts...)
 	switch m.protocol {
 	case modelregistry.ProtocolResponses:
-		option = agenticopenai.WithResponsesReasoning(&openairesponses.ReasoningParam{Effort: openairesponses.ReasoningEffort(effort)})
-	case modelregistry.ProtocolMessages:
-		// The Messages client takes thinking only at construction; per call
-		// it is a body field like the effort itself.
-		thinking, fields := claudeReasoning(effort)
-		fields = maps.Clone(fields)
-		if fields == nil {
-			fields = map[string]any{}
+		if effort == "" {
+			return opts
 		}
-		fields["thinking"] = *thinking
-		option = agenticclaude.WithExtraFields(fields)
+		option := agenticopenai.WithResponsesReasoning(&openairesponses.ReasoningParam{Effort: openairesponses.ReasoningEffort(effort)})
+		return append([]model.Option{option}, opts...)
+	case modelregistry.ProtocolMessages:
+		if effort == "" && callOpts.finalResponseSchema == nil {
+			return opts
+		}
+		// Merge thinking, output_config.effort, and output_config.format into
+		// one ExtraFields map because agenticclaude replaces top-level keys on
+		// shallow merge rather than deep-merging output_config.
+		fields := map[string]any{}
+		outputConfig := map[string]any{}
+		effectiveEffort := effort
+		if effectiveEffort == "" {
+			effectiveEffort = m.defaultEffort
+		}
+		if effort != "" {
+			thinking, reasonFields := claudeReasoning(effort)
+			maps.Copy(fields, reasonFields)
+			fields["thinking"] = *thinking
+			if oc, ok := fields["output_config"].(map[string]any); ok {
+				maps.Copy(outputConfig, oc)
+			}
+		} else if effectiveEffort != "" && effectiveEffort != "none" {
+			outputConfig["effort"] = effectiveEffort
+		}
+		if callOpts.finalResponseSchema != nil {
+			outputConfig["format"] = map[string]any{
+				"type":   "json_schema",
+				"schema": callOpts.finalResponseSchema,
+			}
+		}
+		if len(outputConfig) > 0 {
+			fields["output_config"] = outputConfig
+		}
+		return append([]model.Option{agenticclaude.WithExtraFields(fields)}, opts...)
 	default:
 		return opts
 	}
-	return append([]model.Option{option}, opts...)
 }
 
 func (m *ConfiguredModel) ModelID() string { return m.entry.ID }
@@ -161,7 +199,12 @@ func NewModel(ctx context.Context, cfg ModelConfig) (*ConfiguredModel, error) {
 	if err != nil {
 		return nil, fmt.Errorf("model %q (%s): %w", cfg.Model.ID, protocol, err)
 	}
-	return &ConfiguredModel{inner: inner, entry: cfg.Model, protocol: protocol}, nil
+	return &ConfiguredModel{
+		inner:         inner,
+		entry:         cfg.Model,
+		protocol:      protocol,
+		defaultEffort: cfg.ReasoningEffort,
+	}, nil
 }
 
 func validateModelConfig(cfg ModelConfig) error {

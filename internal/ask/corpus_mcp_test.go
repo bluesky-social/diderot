@@ -195,14 +195,14 @@ func (f *fakeCorpusAskRunner) ExecuteTurn(ctx context.Context, req TurnRequest) 
 	}
 }
 
-func (f *fakeCorpusAskRunner) Hold() (func(), bool) {
+func (f *fakeCorpusAskRunner) Hold() (CorpusAskRunner, func(), bool) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.closed {
-		return nil, false
+		return nil, nil, false
 	}
 	f.held++
-	return func() {
+	return f, func() {
 		f.mu.Lock()
 		f.held--
 		f.mu.Unlock()

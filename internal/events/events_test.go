@@ -1960,3 +1960,43 @@ func TestUpsertScopeChangeQueuesScopeSyncOnNonTextChunks(t *testing.T) {
 		t.Fatal("surviving image_caption chunk was not queued for Qdrant scope sync after scope-only Upsert")
 	}
 }
+
+func TestDeletePatternAndRescopeUseSPGiSTPrefixIndexUnderGenericPlan(t *testing.T) {
+	pool := setupPool(t)
+	ctx := context.Background()
+	if _, err := pool.Exec(ctx, `
+		INSERT INTO events (source, external_id, occurred_at, body, raw, scope)
+		SELECT 'slack', 'C' || (i % 500) || ':' || i, now(), 'msg', '{}'::jsonb, 'public'
+		  FROM generate_series(1, 20000) AS i;
+		ANALYZE events;
+	`); err != nil {
+		t.Fatal(err)
+	}
+	conn, err := pool.Acquire(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Release()
+	tx, err := conn.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	if _, err := tx.Exec(ctx, `SET LOCAL plan_cache_mode = force_generic_plan`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.Prepare(ctx, "events_prefix_plan", `
+		SELECT id FROM events
+		 WHERE source = $1 AND external_id ^@ $2 AND deleted = false
+	`); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = conn.Conn().Deallocate(ctx, "events_prefix_plan") }()
+	var planJSON string
+	if err := tx.QueryRow(ctx, `EXPLAIN (FORMAT JSON) EXECUTE events_prefix_plan('slack', 'C42:')`).Scan(&planJSON); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(planJSON, "idx_events_external_id_prefix") {
+		t.Fatalf("parameterized ^@ prefix query did not use idx_events_external_id_prefix under generic plan:\n%s", planJSON)
+	}
+}

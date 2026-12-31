@@ -51,9 +51,8 @@ verified.
 
 **During setup** a fresh install admits only administrators to Ask on
 `/v1/ask` and the `/mcp` `ask` tool, pauses scheduled reports and PagerDuty
-investigations, and makes Slack Ask answer everyone with a setup notice until
-an administrator goes live (Discord Ask currently does not check this gate).
-See [Setup](setup.md).
+investigations, and makes Slack and Discord Ask answer everyone with a setup
+notice until an administrator goes live. See [Setup](setup.md).
 
 ### Retrieval scopes
 

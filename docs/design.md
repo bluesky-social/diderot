@@ -729,12 +729,11 @@ request is sent (`internal/ask/tool_strict.go`), not tool by tool.
 **Setup gate.** The `org` row of `connector_settings` holds the
 organization's name and the install's state. Until an administrator goes live
 ([Setup](setup.md)), `settings.Store.AskAllowed` restricts `/v1/ask` and the
-MCP `ask` tool to administrators, makes Slack answer mentions with a setup
-notice, and pauses scheduled reports and PagerDuty investigations (Discord Ask
-currently does not check this gate). Every replica caches the row and polls
-its version every 15 seconds. `web_search`'s description carries
-`{{ORG_NAME}}`, which a middleware fills on each model call from the name the
-turn read, so a saved name applies without a restart.
+MCP `ask` tool to administrators, makes Slack and Discord answer with a setup
+notice, and pauses scheduled reports and PagerDuty investigations. Every
+replica caches the row and polls its version every 15 seconds. `web_search`'s
+description carries `{{ORG_NAME}}`, which a middleware fills on each model call
+from the name the turn read, so a saved name applies without a restart.
 
 **Sessions.** Slack and Discord store chat sessions in `ask_slack_sessions`.
 In Slack, a thread is one session and a one-to-one DM is one session per

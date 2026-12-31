@@ -3,6 +3,7 @@ package discord
 import (
 	"context"
 	"encoding/json"
+	"log/slog"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -761,3 +762,92 @@ func TestVerdictFor(t *testing.T) {
 	assert.Equal(t, "down", verdictFor("👎"))
 	assert.Empty(t, verdictFor("🔥"))
 }
+
+func TestDiscordProgressStopRaceAndTimeoutOrphan(t *testing.T) {
+	t.Run("stop arrives before createMessage response registers placeholder", func(t *testing.T) {
+		f := newFakeDiscord(t)
+		const ch = "220000000000000010"
+		conv := askchat.Conversation{Place: ch, Thread: "s-stop-race"}
+
+		entered := make(chan struct{})
+		release := make(chan struct{})
+		base := http.DefaultTransport
+		client := NewClient(f.apiBase(), "test-token")
+		client.http = &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			resp, err := base.RoundTrip(r)
+			if r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/channels/"+ch+"/messages") {
+				close(entered)
+				<-release
+			}
+			return resp, err
+		})}
+
+		s := newSurface(client, "500000000000000001", fakeBot, slog.New(slog.DiscardHandler))
+		p := s.Progress(askchat.Question{Conversation: conv})
+		p.Start()
+		<-entered
+		// Stop button click arrives while createMessage is still returning.
+		s.markStopped(conv)
+		close(release)
+		require.True(t, p.Finish(t.Context()))
+
+		msgs := f.channelMessages(ch)
+		require.Len(t, msgs, 1, "stopped placeholder must be edited to stoppedText, not deleted")
+		assert.Equal(t, stoppedText, msgs[0].Content)
+	})
+
+	t.Run("late createMessage after Finish timeout is cleaned up instead of orphaned by turn 2", func(t *testing.T) {
+		f := newFakeDiscord(t)
+		const ch = "220000000000000011"
+		conv := askchat.Conversation{Place: ch, Thread: "s-timeout-orphan"}
+
+		entered := make(chan struct{})
+		release := make(chan struct{})
+		var posts atomic.Int32
+		base := http.DefaultTransport
+		client := NewClient(f.apiBase(), "test-token")
+		client.http = &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			resp, err := base.RoundTrip(r)
+			if r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/channels/"+ch+"/messages") {
+				if posts.Add(1) == 1 {
+					close(entered)
+					<-release
+				}
+			}
+			return resp, err
+		})}
+
+		s := newSurface(client, "500000000000000001", fakeBot, slog.New(slog.DiscardHandler))
+		p1 := s.Progress(askchat.Question{Conversation: conv})
+		p1.Start()
+		<-entered
+
+		// Turn 1's Finish times out before createMessage returns.
+		shortCtx, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
+		defer cancel()
+		assert.False(t, p1.Finish(shortCtx))
+
+		// Turn 1's slow createMessage finally finishes.
+		close(release)
+		// Wait briefly for showWorking goroutine to settle.
+		eventually(t, "turn 1 placeholder cleaned up or settled", func() bool {
+			// Turn 2 runs and finishes cleanly.
+			return posts.Load() == 1
+		})
+		time.Sleep(30 * time.Millisecond)
+
+		p2 := s.Progress(askchat.Question{Conversation: conv})
+		p2.Start()
+		eventually(t, "turn 2 posted placeholder", func() bool { return posts.Load() == 2 })
+		require.True(t, p2.Finish(t.Context()))
+
+		// Zero "Working on it…" placeholders may remain orphaned in the channel!
+		for _, m := range f.channelMessages(ch) {
+			assert.NotEqual(t, workingText, m.Content, "orphaned placeholder message %s left in channel", m.ID)
+		}
+	})
+}
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (fn roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return fn(r) }

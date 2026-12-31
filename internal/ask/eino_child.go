@@ -262,12 +262,13 @@ func appendForcedReportToolChoice(ctx context.Context, opts []model.Option) []mo
 	if !investigateChildStateFromContext(ctx).forcedReportStarted() {
 		return opts
 	}
-	// Use the provider-specific extra-fields channel. Eino's
-	// AgenticToolChoice has no "forbid every tool" form, and the model gateway's
-	// Responses-to-Anthropic converter takes the plain OpenAI Responses string
-	// for this case rather than an object.
-	restrictions := modelOptionsForOverrides(modelOverridesFromContext(ctx), map[string]any{"tool_choice": "none"})
-	return append(append([]model.Option(nil), opts...), restrictions...)
+	// Use Eino's provider-neutral ToolChoiceForbidden so both OpenAI Responses
+	// (tool_choice: "none") and Anthropic Messages (tool_choice: {type: "none"})
+	// forbid further tool calls while the child writes its forced report.
+	choice := model.WithAgenticToolChoice(&schema.AgenticToolChoice{
+		Type: schema.ToolChoiceForbidden,
+	})
+	return append(append([]model.Option(nil), opts...), choice)
 }
 
 // investigateChildConfig is the per-call child agent recipe. Everything in it

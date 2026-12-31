@@ -223,3 +223,11 @@ func TestAskServiceGatesBareLinearKeysOnKnownTeams(t *testing.T) {
 	require.Equal(t, 1, resolver.calls)
 	require.Equal(t, "ENG-999999", resolver.refs[0].Value)
 }
+
+func TestParseReferencesIgnoresHyphenJoinedLinearKeys(t *testing.T) {
+	teams := map[string]struct{}{"ENG": {}, "APP": {}}
+	refs := ParseReferences("pod svc-ENG-123 and APP-42-canary failed; see ENG-456", teams)
+	require.Len(t, refs, 1)
+	require.Equal(t, ReferenceLinearIssue, refs[0].Kind)
+	require.Equal(t, "ENG-456", refs[0].Value)
+}

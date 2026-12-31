@@ -122,6 +122,10 @@ func (a *asker) onAskCommand(ctx context.Context, i interaction) {
 			return
 		}
 	}
+	if a.askGate != nil && !a.askGate.AskAllowed(false) {
+		a.respondPrivately(ctx, i, settingsSetupNotice)
+		return
+	}
 	if question == "" {
 		a.respondPrivately(ctx, i, "Ask a question.")
 		return

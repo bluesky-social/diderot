@@ -372,8 +372,13 @@ func (m *Manager) SlackSessionState(ctx context.Context, channelID, threadTS str
 // Diderot's own posts are never ingested, and an API or MCP conversation is
 // not a corpus source.
 func (m *Manager) SessionConversations(ctx context.Context, sessionID uuid.UUID) ([]retrieve.Conversation, error) {
-	rows, err := m.pool.Query(ctx,
-		`SELECT channel_id, thread_ts FROM ask_slack_sessions WHERE session_id = $1 ORDER BY channel_id, thread_ts`,
+	rows, err := m.pool.Query(ctx, `
+		SELECT ss.channel_id, ss.thread_ts
+		  FROM ask_slack_sessions ss
+		  JOIN ask_sessions s ON s.id = ss.session_id
+		 WHERE ss.session_id = $1
+		   AND COALESCE(s.surface, '') <> 'discord'
+		 ORDER BY ss.channel_id, ss.thread_ts`,
 		sessionID)
 	if err != nil {
 		return nil, fmt.Errorf("session conversations: %w", err)

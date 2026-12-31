@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 
+	"github.com/cloudwego/eino-ext/components/model/agenticclaude"
 	"github.com/cloudwego/eino-ext/components/model/agenticopenai"
 	"github.com/cloudwego/eino/adk"
 	"github.com/cloudwego/eino/components/model"
@@ -52,12 +53,18 @@ func askRunModelOptions(meta AskRunMetadata, extra ...model.Option) ([]model.Opt
 		return nil, errors.New("ask metadata: session ID is required")
 	}
 
-	options := make([]model.Option, 0, len(extra)+1)
+	options := make([]model.Option, 0, len(extra)+2)
 	options = append(options, extra...)
 	// Keep the session-only header last so another provider-specific option
 	// cannot silently erase the trusted work join through last-writer-wins.
-	options = append(options, agenticopenai.WithCustomHeaders(map[string]string{
+	// Emit both adapter options because each adapter extracts only its own
+	// implementation-specific type and ignores the other.
+	headers := map[string]string{
 		"x-agent-parent-session-id": meta.SessionID.String(),
-	}))
+	}
+	options = append(options,
+		agenticopenai.WithCustomHeaders(headers),
+		agenticclaude.WithCustomHeaders(headers),
+	)
 	return options, nil
 }

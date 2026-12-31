@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 	"sync"
 
 	"github.com/cloudwego/eino/adk"
@@ -85,46 +86,90 @@ func (m *agenticStatusMiddleware) WrapInvokableToolCall(
 		return nil, errors.New("ask status: incomplete tool context")
 	}
 	return func(ctx context.Context, arguments string, opts ...tool.Option) (string, error) {
-		run := toolStatusRunFromContext(ctx)
-		base := StatusUpdate{
-			Phase:    "tool_use",
-			ToolName: toolContext.Name,
-			TaskID:   toolContext.CallID,
-		}
-		presentation, registered := ToolPresentation{}, false
-		if run != nil {
-			presentation, registered = run.presentations[toolContext.Name]
-		}
-		if registered && presentation.Status != nil {
-			line := presentation.Status(json.RawMessage(arguments))
-			base.Emoji = line.Emoji
-			base.Verb = line.Verb
-			base.Summary = line.Detail
-		}
-		pending := base
-		pending.State = StatusPending
-		run.emit(pending)
-		inProgress := base
-		inProgress.State = StatusInProgress
-		run.emit(inProgress)
-
+		run, base, presentation, registered := beginToolStatus(ctx, toolContext, arguments)
 		result, err := endpoint(ctx, arguments, opts...)
-		terminal := base
-		if err != nil || IsRecoverableToolErrorPayload(result) {
-			terminal.State = StatusError
-			run.emit(terminal)
-			return result, err
-		}
-		terminal.State = StatusComplete
-		if registered && presentation.StatusOutput != nil {
-			terminal.Output = presentation.StatusOutput(json.RawMessage(result))
-		}
-		if registered && presentation.StatusSources != nil {
-			terminal.Sources = presentation.StatusSources(json.RawMessage(result))
-		}
-		run.emit(terminal)
-		return result, nil
+		finishToolStatus(run, base, presentation, registered, result, err)
+		return result, err
 	}, nil
+}
+
+func (m *agenticStatusMiddleware) WrapEnhancedInvokableToolCall(
+	_ context.Context,
+	endpoint adk.EnhancedInvokableToolCallEndpoint,
+	toolContext *adk.ToolContext,
+) (adk.EnhancedInvokableToolCallEndpoint, error) {
+	if endpoint == nil {
+		return nil, errors.New("ask status: nil tool endpoint")
+	}
+	if toolContext == nil || toolContext.CallID == "" || toolContext.Name == "" {
+		return nil, errors.New("ask status: incomplete tool context")
+	}
+	return func(ctx context.Context, input *schema.ToolArgument, opts ...tool.Option) (*schema.ToolResult, error) {
+		arguments := ""
+		if input != nil {
+			arguments = input.Text
+		}
+		run, base, presentation, registered := beginToolStatus(ctx, toolContext, arguments)
+		result, err := endpoint(ctx, input, opts...)
+		finishToolStatus(run, base, presentation, registered, enhancedToolResultText(result), err)
+		return result, err
+	}, nil
+}
+
+func beginToolStatus(ctx context.Context, toolContext *adk.ToolContext, arguments string) (*toolStatusRun, StatusUpdate, ToolPresentation, bool) {
+	run := toolStatusRunFromContext(ctx)
+	base := StatusUpdate{
+		Phase:    "tool_use",
+		ToolName: toolContext.Name,
+		TaskID:   toolContext.CallID,
+	}
+	presentation, registered := ToolPresentation{}, false
+	if run != nil {
+		presentation, registered = run.presentations[toolContext.Name]
+	}
+	if registered && presentation.Status != nil {
+		line := presentation.Status(json.RawMessage(arguments))
+		base.Emoji = line.Emoji
+		base.Verb = line.Verb
+		base.Summary = line.Detail
+	}
+	pending := base
+	pending.State = StatusPending
+	run.emit(pending)
+	inProgress := base
+	inProgress.State = StatusInProgress
+	run.emit(inProgress)
+	return run, base, presentation, registered
+}
+
+func finishToolStatus(run *toolStatusRun, base StatusUpdate, presentation ToolPresentation, registered bool, result string, err error) {
+	terminal := base
+	if err != nil || IsRecoverableToolErrorPayload(result) {
+		terminal.State = StatusError
+		run.emit(terminal)
+		return
+	}
+	terminal.State = StatusComplete
+	if registered && presentation.StatusOutput != nil {
+		terminal.Output = presentation.StatusOutput(json.RawMessage(result))
+	}
+	if registered && presentation.StatusSources != nil {
+		terminal.Sources = presentation.StatusSources(json.RawMessage(result))
+	}
+	run.emit(terminal)
+}
+
+func enhancedToolResultText(result *schema.ToolResult) string {
+	if result == nil {
+		return ""
+	}
+	var text strings.Builder
+	for _, part := range result.Parts {
+		if part.Type == schema.ToolPartTypeText {
+			text.WriteString(part.Text)
+		}
+	}
+	return text.String()
 }
 
 // IsRecoverableToolErrorPayload recognizes only the closed envelope produced

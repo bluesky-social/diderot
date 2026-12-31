@@ -154,10 +154,11 @@ Discord at each question (a failed read grants nothing):
   channel, so it uses public content, the server's chosen channels that
   every member can read (`@everyone` may view them and read their history,
   and no overwrite denies either), and the channel itself when it is chosen
-  and everyone who can view it can read its history. Never more because of
-  who asked, and never a policy scope: a private channel's contents never
-  reach a public channel. In a [trusted server](#trusted-servers) it also
-  uses `internal`.
+  and everyone who can view it can read its history. The asker's own roles
+  never widen a channel answer, and it never receives a policy scope. In a
+  [trusted server](#trusted-servers), answers eligible for `internal` can
+  also draw on any Discord channel shared with **Everyone who can use
+  Diderot**, even if that channel is private in Discord.
 - **A DM, a private `/ask`, or a private summary** is read by its asker
   only, so it uses public content and the chosen channels, in the servers
   where Ask is on, that the asker can view and read the history of; and

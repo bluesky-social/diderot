@@ -64,8 +64,10 @@ func (s *Store) familyWith(prefix string) *Family {
 }
 
 // refreshFamily caches the families' rows that versions lists and
-// changed, and drops the cached rows it no longer lists.
-func (s *Store) refreshFamily(ctx context.Context, versions map[string]int64, all bool) error {
+// changed, and drops the cached rows it no longer lists (skipping rows created
+// locally after startEpoch so a concurrent Create is never evicted by a stale
+// versions snapshot).
+func (s *Store) refreshFamily(ctx context.Context, versions map[string]int64, startEpoch uint64, all bool) error {
 	for name, version := range versions {
 		family := s.familyOf(name)
 		if family == nil {
@@ -86,8 +88,8 @@ func (s *Store) refreshFamily(ctx context.Context, versions map[string]int64, al
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	for name := range s.connectors {
-		if _, listed := versions[name]; s.familyOf(name) != nil && !listed {
+	for name, entry := range s.connectors {
+		if _, listed := versions[name]; s.familyOf(name) != nil && !listed && entry.localEpoch <= startEpoch {
 			delete(s.connectors, name)
 		}
 	}
@@ -205,8 +207,23 @@ func (s *Store) Create(ctx context.Context, actor Actor, name string, settings m
 	if err := tx.Commit(ctx); err != nil {
 		return View{}, fmt.Errorf("settings: commit: %w", err)
 	}
-	s.storeConnector(def, row)
+	s.storeCreatedFamily(def, row)
 	return s.view(def, row), nil
+}
+
+func (s *Store) storeCreatedFamily(def Definition, row Row) {
+	entry := cachedConnector{row: row}
+	if row.Enabled {
+		entry.resolved, entry.err = s.resolve(def, row)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.familyEpoch++
+	entry.localEpoch = s.familyEpoch
+	delete(s.deletedVersions, row.Connector)
+	if current, ok := s.connectors[row.Connector]; !ok || row.Version >= current.row.Version {
+		s.connectors[row.Connector] = entry
+	}
 }
 
 // Delete removes the family's row name, with its saved secrets, when its
@@ -248,6 +265,9 @@ func (s *Store) Delete(ctx context.Context, actor Actor, name string, version in
 		return fmt.Errorf("settings: commit: %w", err)
 	}
 	s.mu.Lock()
+	if current.Version > s.deletedVersions[name] {
+		s.deletedVersions[name] = current.Version
+	}
 	delete(s.connectors, name)
 	s.mu.Unlock()
 	return nil

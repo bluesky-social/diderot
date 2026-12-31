@@ -25,7 +25,7 @@ func (s *discordSource) Run(ctx context.Context, deps source.Deps, resolved sett
 	}
 	var ask *discordcx.Ask
 	if term.ask != nil {
-		ask = &discordcx.Ask{Router: term.ask}
+		ask = &discordcx.Ask{Router: term.ask, AskGate: term.askGate}
 		if threadSummariesEnabled(term.models) {
 			sum, err := askchat.NewSummarizer(summarizerConfig(term.models.summarizer, discordcx.SummaryPrompt))
 			if err != nil {

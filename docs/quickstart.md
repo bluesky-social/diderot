@@ -78,8 +78,7 @@ settings).
    ```
 
    Until you go live, `/v1/ask` and MCP `ask` are limited to administrators
-   (and Slack replies with a setup notice; Discord Ask is off per server until
-   enabled and does not check the setup gate). The API token is an
+   (and Slack and Discord reply with a setup notice). The API token is an
    administrator, so the next step works during setup too.
 
 4. Ask. Sources sync in the background once they are on, and each item is
