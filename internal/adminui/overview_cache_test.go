@@ -17,7 +17,7 @@ import (
 
 func TestCorpusTotalsAreCachedAndRefreshedWhenStale(t *testing.T) {
 	ctx := context.Background()
-	pool, err := pgxpool.New(ctx, testdb.URL(t, "adminui_corpus"))
+	pool, err := pgxpool.New(ctx, testdb.URL(t, "adminui"))
 	require.NoError(t, err)
 	t.Cleanup(pool.Close)
 	_, err = pool.Exec(ctx, `TRUNCATE events RESTART IDENTITY CASCADE`)
@@ -53,7 +53,7 @@ func TestCorpusTotalsAreCachedAndRefreshedWhenStale(t *testing.T) {
 
 func TestWarmOverviewCountsTheCorpus(t *testing.T) {
 	ctx := context.Background()
-	pool, err := pgxpool.New(ctx, testdb.URL(t, "adminui_corpus"))
+	pool, err := pgxpool.New(ctx, testdb.URL(t, "adminui"))
 	require.NoError(t, err)
 	t.Cleanup(pool.Close)
 	s := &Server{pool: pool, logger: slog.New(slog.NewTextHandler(io.Discard, nil))}
@@ -67,7 +67,7 @@ func TestWarmOverviewCountsTheCorpus(t *testing.T) {
 
 func TestCorpusFirstViewsShareOneCount(t *testing.T) {
 	ctx := context.Background()
-	pool, err := pgxpool.New(ctx, testdb.URL(t, "adminui_corpus"))
+	pool, err := pgxpool.New(ctx, testdb.URL(t, "adminui"))
 	require.NoError(t, err)
 	t.Cleanup(pool.Close)
 	s := &Server{pool: pool, logger: slog.New(slog.NewTextHandler(io.Discard, nil))}
@@ -105,7 +105,7 @@ func TestCorpusFirstViewsShareOneCount(t *testing.T) {
 }
 
 func TestCorpusCountCutShortAsTheServerStopsIsNotAWarning(t *testing.T) {
-	pool, err := pgxpool.New(context.Background(), testdb.URL(t, "adminui_corpus"))
+	pool, err := pgxpool.New(context.Background(), testdb.URL(t, "adminui"))
 	require.NoError(t, err)
 	pool.Close()
 	var logs bytes.Buffer

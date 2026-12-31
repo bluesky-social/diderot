@@ -75,7 +75,7 @@ func (notesSource) Expand(ctx context.Context, deps source.Deps, eventID int64, 
 // the setup checklist, and {{SOURCES}}.
 func TestAddingASourceReachesEveryConsumer(t *testing.T) {
 	ctx := t.Context()
-	pool := ingestTestPool(t, "cmd_source_registry")
+	pool := ingestTestPool(t, "cmd_diderot")
 	registered := sourceRegistry(pool, nil, nil, nil, nil, nil, false)
 	sources := source.NewRegistry(append(registered.Sources(), notesSource{})...)
 	infos := sources.Infos()
@@ -145,7 +145,7 @@ func TestAddingASourceReachesEveryConsumer(t *testing.T) {
 // outside them, and the answer doesn't say whose event it was.
 func TestExpandChecksScopesForEverySource(t *testing.T) {
 	ctx := t.Context()
-	pool := ingestTestPool(t, "cmd_expand_scopes")
+	pool := ingestTestPool(t, "cmd_diderot")
 	sink := events.NewDBSink(pool, prometheus.NewRegistry())
 	written, err := sink.Upsert(ctx, events.Event{
 		Scope: "slack-channel:CPRIVATE", Source: "note", ExternalID: "notes/private.txt", OccurredAt: time.Now().UTC(),

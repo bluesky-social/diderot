@@ -34,6 +34,7 @@ const (
 )
 
 func TestEmptyDatabaseGetsTheBaseline(t *testing.T) {
+	t.Parallel()
 	dbURL := emptyDatabase(t)
 	applied, err := Apply(t.Context(), dbURL, nil)
 	require.NoError(t, err)
@@ -52,6 +53,7 @@ func TestEmptyDatabaseGetsTheBaseline(t *testing.T) {
 // after the baseline run, its rows survive, and it ends up exactly like a new
 // install.
 func TestFullyMigratedDatabaseSkipsTheBaseline(t *testing.T) {
+	t.Parallel()
 	upgraded := emptyDatabase(t)
 	applyDir(t, upgraded, oldHistory(t, true))
 	insertEvent(t, upgraded)
@@ -70,6 +72,7 @@ func TestFullyMigratedDatabaseSkipsTheBaseline(t *testing.T) {
 }
 
 func TestPartlyMigratedDatabaseIsRefusedUntouched(t *testing.T) {
+	t.Parallel()
 	dbURL := emptyDatabase(t)
 	applyDir(t, dbURL, oldHistory(t, false))
 	insertEvent(t, dbURL)
@@ -89,6 +92,7 @@ func TestPartlyMigratedDatabaseIsRefusedUntouched(t *testing.T) {
 }
 
 func TestLaterMigrationsApplyToBothKindsOfDatabase(t *testing.T) {
+	t.Parallel()
 	files := migrationFiles(t)
 	files["20991231000001_later.sql"] = "CREATE TABLE later_test (id integer PRIMARY KEY);\n"
 	withLater := migrationDir(t, files)
@@ -108,6 +112,7 @@ func TestLaterMigrationsApplyToBothKindsOfDatabase(t *testing.T) {
 // release of the old history after a new install was built from the baseline:
 // that release finds its own last version applied and changes nothing.
 func TestOldReleaseAcceptsABaselineDatabase(t *testing.T) {
+	t.Parallel()
 	dbURL := emptyDatabase(t)
 	_, err := Apply(t.Context(), dbURL, nil)
 	require.NoError(t, err)
@@ -121,6 +126,7 @@ func TestOldReleaseAcceptsABaselineDatabase(t *testing.T) {
 // the directory's files are recorded, never that recorded versions have files,
 // so the upgrade goes as for any database that applied the whole history.
 func TestRecordedVersionsWithoutFilesAreIgnored(t *testing.T) {
+	t.Parallel()
 	upgraded := emptyDatabase(t)
 	applyDir(t, upgraded, oldHistory(t, true))
 	insertEvent(t, upgraded)

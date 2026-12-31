@@ -28,7 +28,7 @@ import (
 // while it is on, is refused until nothing uses it.
 func TestAProviderInUseIsNotStoppedByOneClick(t *testing.T) {
 	ctx := context.Background()
-	pool, err := pgxpool.New(ctx, testdb.URL(t, "adminui_providers_inuse"))
+	pool, err := pgxpool.New(ctx, testdb.URL(t, "adminui"))
 	require.NoError(t, err)
 	t.Cleanup(pool.Close)
 	_, err = pool.Exec(ctx, `DELETE FROM connector_settings WHERE starts_with(connector, 'provider:') OR connector = 'models'`)

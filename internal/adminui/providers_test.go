@@ -48,7 +48,7 @@ func newTestProvider(t *testing.T) *httptest.Server {
 // offered narrows the menu; turning it off and removing it work.
 func TestModelProviderIsAddedListedChangedAndRemoved(t *testing.T) {
 	ctx := context.Background()
-	pool, err := pgxpool.New(ctx, testdb.URL(t, "adminui_providers"))
+	pool, err := pgxpool.New(ctx, testdb.URL(t, "adminui"))
 	require.NoError(t, err)
 	t.Cleanup(pool.Close)
 	_, err = pool.Exec(ctx, `DELETE FROM connector_settings WHERE starts_with(connector, 'provider:')`)

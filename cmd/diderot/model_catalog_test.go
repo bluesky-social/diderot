@@ -136,7 +136,7 @@ func TestModelCatalogTestRoleChecksTheRoleCanUseIt(t *testing.T) {
 // restarts nothing; and a provider's new key does.
 func TestSavedModelChangeRestartsWork(t *testing.T) {
 	ctx := context.Background()
-	pool, err := pgxpool.New(ctx, testdb.URL(t, "cmd_models"))
+	pool, err := pgxpool.New(ctx, testdb.URL(t, "cmd_diderot"))
 	require.NoError(t, err)
 	t.Cleanup(pool.Close)
 	_, err = pool.Exec(ctx, `DELETE FROM connector_settings WHERE connector = 'models'`)

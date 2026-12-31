@@ -15,6 +15,7 @@ import (
 // its secrets, last test, and version, and its source state move to
 // session_feed unchanged; the audit log keeps the old name.
 func TestSessionFeedConnectorKeepsItsSettings(t *testing.T) {
+	t.Parallel()
 	dbURL := emptyDatabase(t)
 	applyDir(t, dbURL, baselineOnly(t))
 	conn, err := pgx.Connect(t.Context(), dbURL)
@@ -54,6 +55,7 @@ func TestSessionFeedConnectorKeepsItsSettings(t *testing.T) {
 // connector's row, as on a new install before the server first starts, the
 // rename changes nothing.
 func TestSessionFeedRenameWithoutTheConnector(t *testing.T) {
+	t.Parallel()
 	dbURL := emptyDatabase(t)
 	applyDir(t, dbURL, baselineOnly(t))
 	before := describeDatabase(t, dbURL)

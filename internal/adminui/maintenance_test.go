@@ -90,7 +90,7 @@ func audited(t *testing.T, pool *pgxpool.Pool) []string {
 // job.
 func TestSlackDocumentRebuildBrowserWorkflow(t *testing.T) {
 	ctx := context.Background()
-	pool, err := pgxpool.New(ctx, testdb.URL(t, "adminui_document_rebuild"))
+	pool, err := pgxpool.New(ctx, testdb.URL(t, "adminui"))
 	require.NoError(t, err)
 	t.Cleanup(pool.Close)
 	_, err = pool.Exec(ctx, `TRUNCATE admin_audit_log, admin_jobs, slack_channel_config RESTART IDENTITY CASCADE`)
@@ -160,7 +160,7 @@ func TestSlackDocumentRebuildBrowserWorkflow(t *testing.T) {
 // audited action, and says what it needs when it can't.
 func TestSlackChannelInviteBrowserWorkflow(t *testing.T) {
 	ctx := context.Background()
-	pool, err := pgxpool.New(ctx, testdb.URL(t, "adminui_channel_invite"))
+	pool, err := pgxpool.New(ctx, testdb.URL(t, "adminui"))
 	require.NoError(t, err)
 	t.Cleanup(pool.Close)
 	_, err = pool.Exec(ctx, `TRUNCATE admin_audit_log RESTART IDENTITY`)
@@ -242,7 +242,7 @@ func (*manyDiscoveries) Remove(context.Context, string) (bool, error) { return t
 // time or by searching, and each one Diderot does not index has its Add.
 func TestNotionSharedPagesArePagedSearchedAndAddable(t *testing.T) {
 	ctx := context.Background()
-	pool, err := pgxpool.New(ctx, testdb.URL(t, "adminui_notion_shared"))
+	pool, err := pgxpool.New(ctx, testdb.URL(t, "adminui"))
 	require.NoError(t, err)
 	t.Cleanup(pool.Close)
 	_, err = pool.Exec(ctx, `TRUNCATE admin_audit_log RESTART IDENTITY`)
@@ -286,7 +286,7 @@ func TestNotionSharedPagesArePagedSearchedAndAddable(t *testing.T) {
 // ID, and shows the name.
 func TestConnectorSlackChannelFieldTakesANameIDOrLink(t *testing.T) {
 	ctx := context.Background()
-	pool, err := pgxpool.New(ctx, testdb.URL(t, "adminui_channel_field"))
+	pool, err := pgxpool.New(ctx, testdb.URL(t, "adminui"))
 	require.NoError(t, err)
 	t.Cleanup(pool.Close)
 	_, err = pool.Exec(ctx, `
@@ -349,7 +349,7 @@ func TestConnectorPageWordsItsChoicesAndFacts(t *testing.T) {
 // items is taken again once it is a few seconds old.
 func TestOverviewAndStatusCountWhatEverySourceIndexed(t *testing.T) {
 	ctx := context.Background()
-	pool, err := pgxpool.New(ctx, testdb.URL(t, "adminui_source_counts"))
+	pool, err := pgxpool.New(ctx, testdb.URL(t, "adminui"))
 	require.NoError(t, err)
 	t.Cleanup(pool.Close)
 	_, err = pool.Exec(ctx, `TRUNCATE ask_sessions, events, admin_jobs, slack_channel_sync, notion_sync_runs RESTART IDENTITY CASCADE`)
@@ -422,7 +422,7 @@ func TestOverviewAndStatusCountWhatEverySourceIndexed(t *testing.T) {
 // something.
 func TestAskActivityAnswerTimes(t *testing.T) {
 	ctx := context.Background()
-	pool, err := pgxpool.New(ctx, testdb.URL(t, "adminui_answer_times"))
+	pool, err := pgxpool.New(ctx, testdb.URL(t, "adminui"))
 	require.NoError(t, err)
 	t.Cleanup(pool.Close)
 	_, err = pool.Exec(ctx, `TRUNCATE ask_sessions RESTART IDENTITY CASCADE`)

@@ -83,6 +83,7 @@
 package testdb
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -167,7 +168,36 @@ var (
 	// shared in-use lock for each clone name in held (holdInUse).
 	holder *pgx.Conn
 	held   map[string]bool
+
+	// clones tracks per-clone fast-reset state keyed by the full clone URL.
+	// The first URL() call for a clone drops and recreates it from the
+	// migrated base template; subsequent calls in the same process reset it
+	// in place (TRUNCATE + restore golden seed rows) without acquiring the
+	// cross-process DDL advisory lock.
+	clonesMu sync.Mutex
+	clones   = map[string]*cloneEntry{}
 )
+
+type cloneEntry struct {
+	mu   sync.Mutex
+	snap *goldenSnapshot
+}
+
+type goldenSnapshot struct {
+	truncateSQL string
+	seeds       []tableSeed
+	sequences   []seqState
+}
+
+type tableSeed struct {
+	table string
+	data  []byte
+}
+
+type seqState struct {
+	name      string
+	lastValue int64
+}
 
 // baseDBName is the schema-fingerprinted golden database name for
 // THIS build's embedded migrations. Function (not const) because it
@@ -187,9 +217,11 @@ func baseDBName() string {
 //
 // The first call in a process (across all packages, coordinated by an
 // advisory lock) ensures diderot_test_base exists and is migrated, then
-// starts a sweep of stale clones. Every call drops + recreates
-// diderot_test_<pkgKey> from that base, so the package starts from the
-// golden schema with empty tables.
+// starts a sweep of stale clones. The first call for a given clone drops
+// and recreates diderot_test_<pkgKey> from that base and snapshots its
+// golden seed rows; subsequent calls for that clone in the same process
+// truncate all public tables and restore the golden seed rows in place,
+// avoiding cross-process DDL lock contention.
 func URL(t *testing.T, pkgKey string) string {
 	t.Helper()
 
@@ -217,12 +249,12 @@ func URL(t *testing.T, pkgKey string) string {
 		t.Fatalf("testdb: ensure base database: %v", err)
 	}
 
-	// Clone the base into this package's database (drop-and-recreate).
-	if err := provisionPackageDB(ctx, base, dbName); err != nil {
+	cloneURL := withDatabase(base, dbName)
+	if err := ensureCleanClone(ctx, base, dbName, cloneURL); err != nil {
 		t.Fatalf("testdb: provision %q: %v", dbName, err)
 	}
 
-	return withDatabase(base, dbName)
+	return cloneURL
 }
 
 // ensureBase creates diderot_test_base (if absent) and applies all
@@ -396,6 +428,168 @@ func inUseKey(name string) int64 {
 	h := fnv.New64a()
 	_, _ = h.Write([]byte("diderot testdb in use: " + name))
 	return int64(h.Sum64())
+}
+
+// ensureCleanClone ensures dbName matches the migrated golden schema. The
+// first call for cloneURL in this process drops and clones from the base
+// template under the cross-process DDL advisory lock and snapshots any golden
+// seed rows. Subsequent calls truncate and re-seed in place with no global
+// lock, falling back to a fresh template clone if the in-place reset fails.
+func ensureCleanClone(ctx context.Context, baseURL, dbName, cloneURL string) error {
+	clonesMu.Lock()
+	entry := clones[cloneURL]
+	if entry == nil {
+		entry = &cloneEntry{}
+		clones[cloneURL] = entry
+	}
+	clonesMu.Unlock()
+
+	entry.mu.Lock()
+	defer entry.mu.Unlock()
+
+	if entry.snap != nil {
+		if err := ensureHeld(ctx, baseURL, dbName); err == nil {
+			if err := resetClone(ctx, cloneURL, entry.snap); err == nil {
+				return nil
+			}
+		}
+		// Fall through to full re-clone if the database was dropped externally
+		// or the in-place reset hit an unexpected error.
+		entry.snap = nil
+	}
+
+	if err := provisionPackageDB(ctx, baseURL, dbName); err != nil {
+		return err
+	}
+	snap, err := captureGoldenSnapshot(ctx, cloneURL)
+	if err != nil {
+		// Provisioning succeeded; skip caching so the next call re-clones cleanly.
+		return nil
+	}
+	entry.snap = snap
+	return nil
+}
+
+func ensureHeld(ctx context.Context, baseURL, dbName string) error {
+	provisionMu.Lock()
+	defer provisionMu.Unlock()
+	if holder != nil && !holder.IsClosed() && held[dbName] {
+		return nil
+	}
+	return holdInUse(ctx, baseURL, dbName)
+}
+
+func captureGoldenSnapshot(ctx context.Context, cloneURL string) (*goldenSnapshot, error) {
+	conn, err := pgx.Connect(ctx, cloneURL)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = conn.Close(ctx) }()
+
+	rows, err := conn.Query(ctx, `
+		SELECT tablename FROM pg_tables
+		 WHERE schemaname = 'public'
+		 ORDER BY tablename`)
+	if err != nil {
+		return nil, err
+	}
+	tables, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return nil, err
+	}
+	if len(tables) == 0 {
+		return &goldenSnapshot{}, nil
+	}
+
+	quoted := make([]string, len(tables))
+	var seeds []tableSeed
+	for i, tbl := range tables {
+		q := "public." + quoteIdent(tbl)
+		quoted[i] = q
+		var hasRows bool
+		if err := conn.QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM "+q+")").Scan(&hasRows); err != nil {
+			return nil, err
+		}
+		if !hasRows {
+			continue
+		}
+		var buf bytes.Buffer
+		if _, err := conn.PgConn().CopyTo(ctx, &buf, "COPY "+q+" TO STDOUT WITH (FORMAT binary)"); err != nil {
+			return nil, err
+		}
+		seeds = append(seeds, tableSeed{table: q, data: buf.Bytes()})
+	}
+
+	seqRows, err := conn.Query(ctx, `
+		SELECT sequencename, last_value FROM pg_sequences
+		 WHERE schemaname = 'public' AND last_value IS NOT NULL
+		 ORDER BY sequencename`)
+	if err != nil {
+		return nil, err
+	}
+	var seqs []seqState
+	for seqRows.Next() {
+		var s seqState
+		if err := seqRows.Scan(&s.name, &s.lastValue); err != nil {
+			seqRows.Close()
+			return nil, err
+		}
+		seqs = append(seqs, s)
+	}
+	if err := seqRows.Err(); err != nil {
+		return nil, err
+	}
+
+	return &goldenSnapshot{
+		truncateSQL: "TRUNCATE " + strings.Join(quoted, ", ") + " RESTART IDENTITY CASCADE",
+		seeds:       seeds,
+		sequences:   seqs,
+	}, nil
+}
+
+func resetClone(ctx context.Context, cloneURL string, snap *goldenSnapshot) error {
+	conn, err := pgx.Connect(ctx, cloneURL)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = conn.Close(ctx) }()
+
+	// Terminate any lingering backends from a prior test in this package so
+	// TRUNCATE's ACCESS EXCLUSIVE lock cannot block on a leaked connection.
+	if _, err := conn.Exec(ctx, `
+		SELECT pg_terminate_backend(pid)
+		  FROM pg_stat_activity
+		 WHERE datname = current_database() AND pid <> pg_backend_pid()`); err != nil {
+		return err
+	}
+	if snap.truncateSQL == "" {
+		return nil
+	}
+
+	tx, err := conn.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	if _, err := tx.Exec(ctx, snap.truncateSQL); err != nil {
+		return err
+	}
+	for _, seed := range snap.seeds {
+		if _, err := tx.Conn().PgConn().CopyFrom(
+			ctx,
+			bytes.NewReader(seed.data),
+			"COPY "+seed.table+" FROM STDIN WITH (FORMAT binary)",
+		); err != nil {
+			return err
+		}
+	}
+	for _, s := range snap.sequences {
+		if _, err := tx.Exec(ctx, "SELECT setval($1, $2, true)", "public."+quoteIdent(s.name), s.lastValue); err != nil {
+			return err
+		}
+	}
+	return tx.Commit(ctx)
 }
 
 // holdInUse marks dbName in use until this process exits: a shared advisory

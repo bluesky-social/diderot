@@ -13,6 +13,7 @@ import (
 // summaries unpaused, whether it is built from the baseline or from the
 // history the baseline replaced.
 func TestNewInstallSummarizesSessions(t *testing.T) {
+	t.Parallel()
 	fresh := emptyDatabase(t)
 	_, err := Apply(t.Context(), fresh, nil)
 	require.NoError(t, err)
@@ -30,6 +31,7 @@ func TestNewInstallSummarizesSessions(t *testing.T) {
 // leaves the switch as it is: paused stays paused, since that may be an
 // operator's choice, and on stays on.
 func TestStartedInstallKeepsItsSummaryPause(t *testing.T) {
+	t.Parallel()
 	type install struct {
 		name    string
 		history fs.FS
@@ -40,23 +42,26 @@ func TestStartedInstallKeepsItsSummaryPause(t *testing.T) {
 		{"baseline, paused", baseline, false}, {"baseline, on", baseline, true},
 		{"old history, paused", old, false}, {"old history, on", old, true},
 	} {
-		enabled := tc.enabled
-		dbURL := emptyDatabase(t)
-		applyDir(t, dbURL, tc.history)
-		conn, err := pgx.Connect(t.Context(), dbURL)
-		require.NoError(t, err)
-		// What every server start writes: a row for each connector.
-		_, err = conn.Exec(t.Context(), `
-			INSERT INTO connector_settings (connector, settings, secrets, version, updated_by, updated_at)
-			VALUES ('models', '{}', '{}', 1, 'diderot:registry', now())`)
-		require.NoError(t, err)
-		_, err = conn.Exec(t.Context(), `UPDATE session_ingest_control SET summarization_enabled = $1`, enabled)
-		require.NoError(t, err)
-		require.NoError(t, conn.Close(t.Context()))
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			enabled := tc.enabled
+			dbURL := emptyDatabase(t)
+			applyDir(t, dbURL, tc.history)
+			conn, err := pgx.Connect(t.Context(), dbURL)
+			require.NoError(t, err)
+			// What every server start writes: a row for each connector.
+			_, err = conn.Exec(t.Context(), `
+				INSERT INTO connector_settings (connector, settings, secrets, version, updated_by, updated_at)
+				VALUES ('models', '{}', '{}', 1, 'diderot:registry', now())`)
+			require.NoError(t, err)
+			_, err = conn.Exec(t.Context(), `UPDATE session_ingest_control SET summarization_enabled = $1`, enabled)
+			require.NoError(t, err)
+			require.NoError(t, conn.Close(t.Context()))
 
-		_, err = Apply(t.Context(), dbURL, nil)
-		require.NoError(t, err)
-		assert.Equal(t, enabled, summariesEnabled(t, dbURL), tc.name)
+			_, err = Apply(t.Context(), dbURL, nil)
+			require.NoError(t, err)
+			assert.Equal(t, enabled, summariesEnabled(t, dbURL), tc.name)
+		})
 	}
 }
 

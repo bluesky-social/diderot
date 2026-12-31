@@ -23,7 +23,7 @@ import (
 // than calling into a service that was never built.
 func TestSessionsPageWithoutPrivacyServiceAnswers503(t *testing.T) {
 	ctx := t.Context()
-	pool, err := pgxpool.New(ctx, testdb.URL(t, "cmd_serve_api"))
+	pool, err := pgxpool.New(ctx, testdb.URL(t, "cmd_diderot"))
 	require.NoError(t, err)
 	t.Cleanup(pool.Close)
 

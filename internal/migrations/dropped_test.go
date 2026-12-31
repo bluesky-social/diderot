@@ -13,6 +13,7 @@ import (
 // TestDroppedTablesStayDropped checks that a migrated database has none of the
 // tables nothing reads or writes any more, nor their sequences.
 func TestDroppedTablesStayDropped(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	pool, err := pgxpool.New(ctx, testdb.URL(t, "migrations_dropped"))
 	require.NoError(t, err)

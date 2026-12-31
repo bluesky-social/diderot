@@ -37,7 +37,7 @@ func newVectorHarness(t *testing.T) *vectorHarness {
 		t.Skip("DIDEROT_QDRANT_TEST_ADDR is not set")
 	}
 	ctx := context.Background()
-	pool, err := pgxpool.New(ctx, testdb.URL(t, "cmd_vectors"))
+	pool, err := pgxpool.New(ctx, testdb.URL(t, "cmd_diderot"))
 	require.NoError(t, err)
 	t.Cleanup(pool.Close)
 	_, err = pool.Exec(ctx, `TRUNCATE events RESTART IDENTITY CASCADE; DELETE FROM connector_settings WHERE connector = 'models'`)

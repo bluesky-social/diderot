@@ -20,6 +20,7 @@ const priorToOwnerRebindRetireVersion = "20261202000001"
 // migration removes only that row -- a candidate agreeing with its binding,
 // and one with no binding at all, are both left alone.
 func TestOwnerRebindRetireMigrationRemovesCandidatesDisagreeingWithBinding(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	dbURL := emptyDatabase(t)
 	applyDir(t, dbURL, migrationsThrough(t, priorToOwnerRebindRetireVersion))
@@ -71,6 +72,7 @@ func TestOwnerRebindRetireMigrationRemovesCandidatesDisagreeingWithBinding(t *te
 // touching the surviving row's own derived state. A tie at the highest
 // change_seq is left alone entirely.
 func TestOwnerRebindRetireMigrationCleansUpLegacyBindinglessDuplicates(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	dbURL := emptyDatabase(t)
 	applyDir(t, dbURL, migrationsThrough(t, priorToOwnerRebindRetireVersion))

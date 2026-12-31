@@ -108,7 +108,7 @@ func TestAuditActionLabel(t *testing.T) {
 
 func TestAuditNamesSlackChannelsAndReports(t *testing.T) {
 	ctx := context.Background()
-	pool, err := pgxpool.New(ctx, testdb.URL(t, "adminui_audit_names"))
+	pool, err := pgxpool.New(ctx, testdb.URL(t, "adminui"))
 	require.NoError(t, err)
 	t.Cleanup(pool.Close)
 	_, err = pool.Exec(ctx, `TRUNCATE admin_audit_log RESTART IDENTITY`)
@@ -143,7 +143,7 @@ func TestAuditNamesSlackChannelsAndReports(t *testing.T) {
 
 func TestAuditLedgerFiltersAndPaginates(t *testing.T) {
 	ctx := context.Background()
-	pool, err := pgxpool.New(ctx, testdb.URL(t, "adminui_audit"))
+	pool, err := pgxpool.New(ctx, testdb.URL(t, "adminui"))
 	require.NoError(t, err)
 	t.Cleanup(pool.Close)
 	_, err = pool.Exec(ctx, `TRUNCATE admin_audit_log RESTART IDENTITY`)
@@ -196,7 +196,7 @@ func TestAuditLedgerFiltersAndPaginates(t *testing.T) {
 
 func TestAuditRouteIsAdministratorGated(t *testing.T) {
 	ctx := context.Background()
-	pool, err := pgxpool.New(ctx, testdb.URL(t, "adminui_audit_route"))
+	pool, err := pgxpool.New(ctx, testdb.URL(t, "adminui"))
 	require.NoError(t, err)
 	t.Cleanup(pool.Close)
 	_, err = pool.Exec(ctx, `TRUNCATE admin_audit_log RESTART IDENTITY`)

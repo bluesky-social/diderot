@@ -115,7 +115,7 @@ func TestActivityChartScalesToRoundGridlines(t *testing.T) {
 
 func TestOverviewReadsAskAndTheSources(t *testing.T) {
 	ctx := context.Background()
-	pool, err := pgxpool.New(ctx, testdb.URL(t, "adminui_overview"))
+	pool, err := pgxpool.New(ctx, testdb.URL(t, "adminui"))
 	require.NoError(t, err)
 	t.Cleanup(pool.Close)
 	_, err = pool.Exec(ctx, `TRUNCATE ask_sessions, events, admin_jobs, scheduled_reports, slack_channel_sync, session_ingest_candidates RESTART IDENTITY CASCADE`)

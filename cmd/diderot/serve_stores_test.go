@@ -63,7 +63,7 @@ func TestQdrantKeyInPlaintext(t *testing.T) {
 // is nothing left to wait for.
 func TestPreparePromptsAppliesTheDatabasesActiveReleaseBeforeReturning(t *testing.T) {
 	ctx := context.Background()
-	pool, err := pgxpool.New(ctx, testdb.URL(t, "cmd_prompts_startup"))
+	pool, err := pgxpool.New(ctx, testdb.URL(t, "cmd_diderot"))
 	require.NoError(t, err)
 	t.Cleanup(pool.Close)
 

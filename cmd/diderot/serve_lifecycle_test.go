@@ -146,7 +146,7 @@ const serveLifecycleLockKey = 0x5e7e11fe
 // object storage. It skips without the test databases.
 func serveLifecycleEnv(t *testing.T) lifecyclePorts {
 	t.Helper()
-	serveTestEnv(t, "cmd_serve_lifecycle")
+	serveTestEnv(t, "cmd_diderot")
 	// The provider answers the test a saved model change runs.
 	seedModelSettings(t, os.Getenv("DIDEROT_DB_URL"), newFakeAskModel(t).server.URL+"/v1", settings.Models{})
 	// The PagerDuty webhook listener's port is fixed, so this test in every

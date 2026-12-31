@@ -124,7 +124,7 @@ func makeTestComments(start, n int) []any {
 }
 
 func TestDryRunNoCounts(t *testing.T) {
-	url := testdb.URL(t, "linear_backfill")
+	url := testdb.URL(t, "linear")
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 
@@ -203,7 +203,7 @@ func TestDryRunNoCounts(t *testing.T) {
 }
 
 func TestWriteBackfillUpserts(t *testing.T) {
-	url := testdb.URL(t, "linear_backfill_write")
+	url := testdb.URL(t, "linear")
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 
@@ -284,7 +284,7 @@ func TestWriteBackfillUpserts(t *testing.T) {
 //   - only upserts issues returned by the (mocked) project-filtered API
 //   - does NOT touch the cursor in linear_sync (skips cursor persistence)
 func TestProjectScopedBackfill(t *testing.T) {
-	url := testdb.URL(t, "linear_project_backfill")
+	url := testdb.URL(t, "linear")
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 
@@ -397,7 +397,7 @@ func TestProjectScopedBackfill(t *testing.T) {
 
 // TestProjectScopedDryRun verifies that --project --dry-run counts without writing.
 func TestProjectScopedDryRun(t *testing.T) {
-	url := testdb.URL(t, "linear_project_dryrun")
+	url := testdb.URL(t, "linear")
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 

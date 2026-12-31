@@ -124,7 +124,7 @@ func TestSessionOutlineCoversVeryManyStretches(t *testing.T) {
 // stretches the caller may read.
 func TestExpandWholeSession(t *testing.T) {
 	ctx := context.Background()
-	pool, err := pgxpool.New(ctx, testdb.URL(t, "cmd_session_outline"))
+	pool, err := pgxpool.New(ctx, testdb.URL(t, "cmd_diderot"))
 	require.NoError(t, err)
 	t.Cleanup(pool.Close)
 	sink := events.NewDBSink(pool, prometheus.NewRegistry())

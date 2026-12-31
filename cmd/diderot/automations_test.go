@@ -78,7 +78,7 @@ func (a *recordingAutomation) runs() ([]int64, int) {
 // change, and stops when the term ends.
 func TestAutomationsReadSlackAtEachUse(t *testing.T) {
 	ctx := t.Context()
-	pool := ingestTestPool(t, "cmd_automations")
+	pool := ingestTestPool(t, "cmd_diderot")
 	fake := &recordingAutomation{}
 	store := settings.NewStore(pool, discardLogger()).WithConnectors(settings.NewRegistry(fake), settings.Secrets{})
 	require.NoError(t, store.Load(ctx))

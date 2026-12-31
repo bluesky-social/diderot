@@ -16,7 +16,7 @@ import (
 // gain the scope of each chosen Discord channel whose visibility names one
 // of them, through the registry, once each.
 func TestSourceScopeGrantsReachTheRegisteredDiscordSource(t *testing.T) {
-	pool := ingestTestPool(t, "cmd_scope_grants")
+	pool := ingestTestPool(t, "cmd_diderot")
 	_, err := pool.Exec(t.Context(), `DELETE FROM source_state WHERE source = $1`, discordcx.ConnectorName)
 	require.NoError(t, err)
 	state := source.NewState(pool, discordcx.ConnectorName)

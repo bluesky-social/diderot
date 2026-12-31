@@ -45,6 +45,10 @@ type connectorSet struct {
 	slack *settings.Live[slackcx.Delivery]
 }
 
+// settingsPollInterval is how often serve polls connector_settings for changes
+// saved on another replica. Tests shorten it.
+var settingsPollInterval = settings.PollInterval
+
 // loadConnectors builds every connector and the settings store, loads the
 // saved settings into the store's cache, and starts polling them until ctx
 // ends. The connectors read the store's cache and the store decodes their
@@ -93,7 +97,7 @@ func loadConnectors(ctx context.Context, cfg *config.Config, pool *pgxpool.Pool,
 	if err := store.Load(ctx); err != nil {
 		return connectorSet{}, fmt.Errorf("load settings: %w", err)
 	}
-	go store.Run(ctx, settings.PollInterval)
+	go store.Run(ctx, settingsPollInterval)
 	return c, nil
 }
 

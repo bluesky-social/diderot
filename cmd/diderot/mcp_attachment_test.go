@@ -48,7 +48,7 @@ func (memoryMirror) Bucket() string { return "test" }
 // the files, with the answer a missing event or attachment gets.
 func TestCorpusMCPReadsSlackAttachmentsFromTheStore(t *testing.T) {
 	ctx := t.Context()
-	pool, err := pgxpool.New(ctx, testdb.URL(t, "cmd_mcp_attachment"))
+	pool, err := pgxpool.New(ctx, testdb.URL(t, "cmd_diderot"))
 	require.NoError(t, err)
 	t.Cleanup(pool.Close)
 	_, err = pool.Exec(ctx, `TRUNCATE events RESTART IDENTITY CASCADE`)

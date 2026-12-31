@@ -23,7 +23,7 @@ import (
 // private in Discord is refused until its visibility is confirmed.
 func TestDiscordChannelsSection(t *testing.T) {
 	ctx := context.Background()
-	pool, err := pgxpool.New(ctx, testdb.URL(t, "adminui_discord"))
+	pool, err := pgxpool.New(ctx, testdb.URL(t, "adminui"))
 	require.NoError(t, err)
 	t.Cleanup(pool.Close)
 	_, err = pool.Exec(ctx, `TRUNCATE admin_audit_log, source_state RESTART IDENTITY`)

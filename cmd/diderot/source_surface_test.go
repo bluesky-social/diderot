@@ -136,7 +136,7 @@ func TestSourceSurfaceMatchesGolden(t *testing.T) {
 // result byte for byte, apart from indentation.
 func TestCorpusMCPToolListMatchesGolden(t *testing.T) {
 	ctx := t.Context()
-	pool, err := pgxpool.New(ctx, testdb.URL(t, "cmd_source_surface"))
+	pool, err := pgxpool.New(ctx, testdb.URL(t, "cmd_diderot"))
 	require.NoError(t, err)
 	t.Cleanup(pool.Close)
 	sink := events.NewDBSink(pool, prometheus.NewRegistry())

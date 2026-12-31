@@ -25,7 +25,7 @@ import (
 // the browser serves it under that name.
 func TestSessionFeedConnectorName(t *testing.T) {
 	ctx := t.Context()
-	pool, err := pgxpool.New(ctx, testdb.URL(t, "cmd_session_feed_name"))
+	pool, err := pgxpool.New(ctx, testdb.URL(t, "cmd_diderot"))
 	require.NoError(t, err)
 	t.Cleanup(pool.Close)
 

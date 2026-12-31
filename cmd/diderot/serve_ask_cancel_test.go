@@ -83,7 +83,7 @@ func (r *askReplica) adminPage(t *testing.T, path string) string {
 // model request is counted.
 func TestAskTurnItsCallerCancels(t *testing.T) {
 	model := newFakeAskModel(t)
-	askServeEnv(t, "cmd_serve_ask_cancel", model)
+	askServeEnv(t, "cmd_diderot", model)
 	t.Setenv("DIDEROT_LEADER_ELECTION", "false")
 	replica := startAskReplica(t, "replica")
 	metricsAddr := os.Getenv("DIDEROT_METRICS_LISTEN_ADDR")

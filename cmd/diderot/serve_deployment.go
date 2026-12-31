@@ -55,6 +55,10 @@ func startLeaderElection(ctx context.Context, logger *slog.Logger, cfg *config.C
 // the election cannot start, which no retry fixes: the replica would serve
 // requests but never run Slack, embedding, or any other leader work, so
 // serve stops instead. Failures once the election runs are retried inside it.
+// postgresLeaderOptions overrides the default timings for Postgres leader
+// election. Zero fields use leader.RunPostgres defaults. Tests shorten them.
+var postgresLeaderOptions leader.PostgresOptions
+
 func runLeaderElection(ctx context.Context, logger *slog.Logger, cfg *config.Config, pool *pgxpool.Pool, leaderFn func(context.Context)) error {
 	var err error
 	switch {
@@ -63,7 +67,9 @@ func runLeaderElection(ctx context.Context, logger *slog.Logger, cfg *config.Con
 			"will split Slack events with this one")
 		leader.RunInline(ctx, logger, leaderFn)
 	case cfg.LeaderBackend == config.LeaderBackendPostgres:
-		err = leader.RunPostgres(ctx, logger, pool, leader.PostgresOptions{Name: cfg.LeaseName}, leaderFn)
+		opts := postgresLeaderOptions
+		opts.Name = cfg.LeaseName
+		err = leader.RunPostgres(ctx, logger, pool, opts, leaderFn)
 	default:
 		err = leader.Run(ctx, logger, cfg.Namespace, cfg.LeaseName, leaderFn)
 	}

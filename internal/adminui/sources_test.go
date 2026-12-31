@@ -114,7 +114,7 @@ func (*everyConnector) View(_ context.Context, name string) (settings.View, erro
 // sections.
 func TestSlackChannelPages(t *testing.T) {
 	ctx := context.Background()
-	pool, err := pgxpool.New(ctx, testdb.URL(t, "adminui_sources"))
+	pool, err := pgxpool.New(ctx, testdb.URL(t, "adminui"))
 	require.NoError(t, err)
 	t.Cleanup(pool.Close)
 	_, err = pool.Exec(ctx, `
@@ -347,7 +347,7 @@ func TestSlackChannelFilterAndID(t *testing.T) {
 
 func TestSourcesBrowserMutationWorkflow(t *testing.T) {
 	ctx := context.Background()
-	pool, err := pgxpool.New(ctx, testdb.URL(t, "adminui_source_mutations"))
+	pool, err := pgxpool.New(ctx, testdb.URL(t, "adminui"))
 	require.NoError(t, err)
 	t.Cleanup(pool.Close)
 	_, err = pool.Exec(ctx, `TRUNCATE admin_audit_log, admin_jobs, notion_roots RESTART IDENTITY CASCADE`)

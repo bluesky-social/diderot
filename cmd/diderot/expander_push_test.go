@@ -24,7 +24,7 @@ import (
 // caller's scopes, and reports a pruned revision as superseded.
 func TestExpandPushedSessionFromOwnStore(test *testing.T) {
 	ctx := context.Background()
-	pool, err := pgxpool.New(ctx, testdb.URL(test, "cmd_expander_push"))
+	pool, err := pgxpool.New(ctx, testdb.URL(test, "cmd_diderot"))
 	require.NoError(test, err)
 	test.Cleanup(pool.Close)
 	policy := sessioningest.DefaultPolicy()

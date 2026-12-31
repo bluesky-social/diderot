@@ -20,6 +20,7 @@ const askSessionLeasesVersion = "20261123000001"
 // tested, and an active prompt catalog that still has its prompts. The
 // migration drops what was the feature's alone, and the rest still loads.
 func TestRetrievalEvaluationIsDropped(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	dbURL := emptyDatabase(t)
 	applyDir(t, dbURL, migrationsThrough(t, askSessionLeasesVersion))
@@ -142,7 +143,7 @@ func TestRetrievalEvaluationIsDropped(t *testing.T) {
 // last models test of an install that never chose or tested the removed role
 // are untouched, and a test of that role alone is forgotten.
 func TestRetrievalEvaluationDropLeavesOtherSettings(t *testing.T) {
-	ctx := t.Context()
+	t.Parallel()
 	const modelsTest = `{"passed": false, "by": "operator@example.com", "at": "2026-08-28T17:40:00Z",
 		"roles": [{"role": "Ask", "model": "asker", "passed": false, "error": "HTTP 401"}]}`
 	for name, tc := range map[string]struct{ before, after string }{
@@ -153,40 +154,44 @@ func TestRetrievalEvaluationDropLeavesOtherSettings(t *testing.T) {
 			`{"passed": false, "by": "operator@example.com", "at": "2026-08-28T17:40:00Z", "roles": null}`},
 		"never tested": {"", ""},
 	} {
-		dbURL := emptyDatabase(t)
-		applyDir(t, dbURL, migrationsThrough(t, askSessionLeasesVersion))
-		pool, err := pgxpool.New(ctx, dbURL)
-		require.NoError(t, err)
-		t.Cleanup(pool.Close)
-		_, err = pool.Exec(ctx, `
-			INSERT INTO connector_settings (connector, settings, secrets, version, updated_by, updated_at)
-			VALUES ('models', '{"roles": {"ask": "asker"}}', '{}', 4, 'operator@example.com', now())`)
-		require.NoError(t, err)
-		if tc.before != "" {
-			_, err = pool.Exec(ctx, `
-				UPDATE connector_settings SET settings = jsonb_set(settings, '{models_test}', $1::jsonb)
-				 WHERE connector = 'org'`, tc.before)
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			ctx := t.Context()
+			dbURL := emptyDatabase(t)
+			applyDir(t, dbURL, migrationsThrough(t, askSessionLeasesVersion))
+			pool, err := pgxpool.New(ctx, dbURL)
 			require.NoError(t, err)
-		}
+			t.Cleanup(pool.Close)
+			_, err = pool.Exec(ctx, `
+				INSERT INTO connector_settings (connector, settings, secrets, version, updated_by, updated_at)
+				VALUES ('models', '{"roles": {"ask": "asker"}}', '{}', 4, 'operator@example.com', now())`)
+			require.NoError(t, err)
+			if tc.before != "" {
+				_, err = pool.Exec(ctx, `
+					UPDATE connector_settings SET settings = jsonb_set(settings, '{models_test}', $1::jsonb)
+					 WHERE connector = 'org'`, tc.before)
+				require.NoError(t, err)
+			}
 
-		_, err = Apply(ctx, dbURL, nil)
-		require.NoError(t, err)
+			_, err = Apply(ctx, dbURL, nil)
+			require.NoError(t, err)
 
-		var models string
-		var modelsVersion, orgVersion int64
-		var after *string
-		require.NoError(t, pool.QueryRow(ctx,
-			`SELECT settings::text, version FROM connector_settings WHERE connector = 'models'`).Scan(&models, &modelsVersion))
-		assert.JSONEq(t, `{"roles": {"ask": "asker"}}`, models, name)
-		assert.Equal(t, int64(4), modelsVersion, name)
-		require.NoError(t, pool.QueryRow(ctx,
-			`SELECT settings ->> 'models_test', version FROM connector_settings WHERE connector = 'org'`).Scan(&after, &orgVersion))
-		if tc.after == "" {
-			assert.Nil(t, after, name)
-		} else if assert.NotNil(t, after, name) {
-			assert.JSONEq(t, tc.after, *after, name)
-		}
-		assert.Equal(t, tc.before != tc.after, orgVersion != 1, name)
+			var models string
+			var modelsVersion, orgVersion int64
+			var after *string
+			require.NoError(t, pool.QueryRow(ctx,
+				`SELECT settings::text, version FROM connector_settings WHERE connector = 'models'`).Scan(&models, &modelsVersion))
+			assert.JSONEq(t, `{"roles": {"ask": "asker"}}`, models, name)
+			assert.Equal(t, int64(4), modelsVersion, name)
+			require.NoError(t, pool.QueryRow(ctx,
+				`SELECT settings ->> 'models_test', version FROM connector_settings WHERE connector = 'org'`).Scan(&after, &orgVersion))
+			if tc.after == "" {
+				assert.Nil(t, after, name)
+			} else if assert.NotNil(t, after, name) {
+				assert.JSONEq(t, tc.after, *after, name)
+			}
+			assert.Equal(t, tc.before != tc.after, orgVersion != 1, name)
+		})
 	}
 }
 
