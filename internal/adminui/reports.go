@@ -207,7 +207,7 @@ func (s *Server) handleReport(w http.ResponseWriter, r *http.Request) {
 		s.reportPageError(w, "report target names", err)
 		return
 	}
-	csrfToken, err := issueCSRFToken(w, r)
+	csrfToken, err := s.issueCSRFToken(w, r)
 	if err != nil {
 		s.reportPageError(w, "CSRF token", err)
 		return

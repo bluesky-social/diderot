@@ -2,8 +2,10 @@ package ask
 
 import (
 	"context"
+	"encoding/json"
 	"testing"
 
+	"github.com/cloudwego/eino/schema"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 )
@@ -68,4 +70,56 @@ func TestAppendAgenticMessagesWithArtifactsPersistsTitleAndAltTextWithEmbeddedNu
 		"the NUL byte must be stripped, not left in place to break the text-column insert")
 	require.Equal(t, "Panel showing the  error rate.", descriptors[0].AltText,
 		"the NUL byte must be stripped, not left in place to break the text-column insert")
+}
+
+func TestHydrateHistoryPreservesMultiplePanelImagesInOneMessage(t *testing.T) {
+	pool := testPool(t)
+	mgr := NewManager(pool, nil)
+	store := NewArtifactStore(pool, &memoryArtifactBlob{})
+	sessionID := newAgenticSession(t, mgr)
+	ctx := context.Background()
+
+	rec1, err := store.PersistPanelImage(ctx, sessionID, "call-1", testPanelPNG(t))
+	require.NoError(t, err)
+	rec2, err := store.PersistPanelImage(ctx, sessionID, "call-2", testPanelPNG(t))
+	require.NoError(t, err)
+
+	makeBlock := func(callID string, id uuid.UUID) *schema.ContentBlock {
+		meta, err := json.Marshal(PanelArtifactMetadata{
+			Schema:     panelArtifactSchema,
+			ArtifactID: id,
+			MediaType:  "image/png",
+		})
+		require.NoError(t, err)
+		return &schema.ContentBlock{
+			Type: schema.ContentBlockTypeFunctionToolResult,
+			FunctionToolResult: &schema.FunctionToolResult{
+				CallID: callID,
+				Name:   PanelImageToolName,
+				Content: []*schema.FunctionToolResultContentBlock{
+					{Type: schema.FunctionToolResultContentBlockTypeText, Text: &schema.UserInputText{Text: string(meta)}},
+				},
+			},
+		}
+	}
+
+	history := []StoredMessage{
+		{
+			Turn: 0,
+			Message: &schema.AgenticMessage{
+				Role:          schema.AgenticRoleTypeUser,
+				ContentBlocks: []*schema.ContentBlock{makeBlock("call-1", rec1.ID), makeBlock("call-2", rec2.ID)},
+			},
+		},
+	}
+
+	hydrated := store.HydrateHistory(ctx, sessionID, history)
+	require.Len(t, hydrated, 1)
+	blocks := hydrated[0].Message.ContentBlocks
+	require.Len(t, blocks, 2)
+	for i, block := range blocks {
+		require.Lenf(t, block.FunctionToolResult.Content, 2, "panel block %d must keep its hydrated image", i)
+		require.Equal(t, schema.FunctionToolResultContentBlockTypeImage, block.FunctionToolResult.Content[1].Type)
+		require.NotEmpty(t, block.FunctionToolResult.Content[1].Image.Base64Data)
+	}
 }

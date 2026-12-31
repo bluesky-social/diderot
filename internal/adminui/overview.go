@@ -324,21 +324,42 @@ func (s *Server) loadActivityChart(ctx context.Context, since, until time.Time, 
 // on whose latest question failed or got an incomplete answer, newest
 // first, each with the reason the Ask pages give.
 func (s *Server) loadRecentConversations(ctx context.Context, since *time.Time) ([]recentConversation, error) {
-	where, order := "true", "s.last_turn_at DESC, s.id DESC"
-	if since != nil {
-		where = "s.created_at >= $2 AND st.state IN ('" + askFailed + "', '" + askIncomplete + "')"
-		order = "s.created_at DESC, s.id DESC"
-	}
-	rows, err := s.pool.Query(ctx, `
-		SELECT s.id::text, COALESCE(s.title, ''), COALESCE(s.owner_email, ''), `+askSurfaceSQL+`,
-		       CASE WHEN $2::timestamptz IS NULL THEN s.last_turn_at ELSE s.created_at END,
+	var (
+		query string
+		args  []any
+	)
+	if since == nil {
+		// Select the top N sessions via ask_sessions_last_turn_desc before
+		// running the lateral state lookups (ask_runs, ask_messages, leases).
+		query = `
+		WITH top AS MATERIALIZED (
+			SELECT id, title, owner_email, surface, last_turn_at
+			  FROM ask_sessions
+			 ORDER BY last_turn_at DESC, id DESC
+			 LIMIT $1
+		)
+		SELECT s.id::text, COALESCE(s.title, ''), COALESCE(s.owner_email, ''), ` + askSurfaceSQL + `,
+		       s.last_turn_at,
+		       st.state, st.run_error, st.incomplete_reason
+		  FROM top s
+		  LEFT JOIN ask_slack_sessions sl ON sl.session_id = s.id
+		 CROSS JOIN LATERAL (` + askStateSQL + `) st
+		 ORDER BY s.last_turn_at DESC, s.id DESC`
+		args = []any{overviewListSize}
+	} else {
+		query = `
+		SELECT s.id::text, COALESCE(s.title, ''), COALESCE(s.owner_email, ''), ` + askSurfaceSQL + `,
+		       s.created_at,
 		       st.state, st.run_error, st.incomplete_reason
 		  FROM ask_sessions s
 		  LEFT JOIN ask_slack_sessions sl ON sl.session_id = s.id
-		 CROSS JOIN LATERAL (`+askStateSQL+`) st
-		 WHERE `+where+`
-		 ORDER BY `+order+`
-		 LIMIT $1`, overviewListSize, since)
+		 CROSS JOIN LATERAL (` + askStateSQL + `) st
+		 WHERE s.created_at >= $2 AND st.state IN ('` + askFailed + `', '` + askIncomplete + `')
+		 ORDER BY s.created_at DESC, s.id DESC
+		 LIMIT $1`
+		args = []any{overviewListSize, since}
+	}
+	rows, err := s.pool.Query(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("recent conversations: %w", err)
 	}

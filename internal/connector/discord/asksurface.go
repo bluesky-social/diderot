@@ -86,6 +86,9 @@ type placeholder struct {
 	messageID string
 	// stopped says someone pressed Stop: the placeholder stays, saying so.
 	stopped bool
+	// abandoned says Finish timed out before createMessage returned; showWorking
+	// cleans up the message itself if createMessage eventually succeeds.
+	abandoned bool
 }
 
 func (s *surface) privateFor(conv askchat.Conversation) *privateReply {
@@ -138,6 +141,7 @@ type progress struct {
 	mu      sync.Mutex
 	started bool
 	ended   bool
+	ph      *placeholder
 	cancel  context.CancelFunc
 	// done is closed once Start's posting has finished.
 	done chan struct{}
@@ -152,6 +156,17 @@ func (p *progress) Start() {
 	p.started = true
 	ctx, cancel := context.WithCancel(context.Background())
 	p.cancel = cancel
+	// Pre-register the placeholder entry before createMessage runs so a Stop
+	// button click delivered while the POST response is still in flight is
+	// captured by markStopped instead of dropped.
+	var ph *placeholder
+	if !strings.HasPrefix(p.conv.Thread, "i-") {
+		ph = &placeholder{}
+		p.ph = ph
+		p.s.mu.Lock()
+		p.s.placeholders[p.conv] = ph
+		p.s.mu.Unlock()
+	}
 	p.mu.Unlock()
 	go func() {
 		defer close(p.done)
@@ -160,7 +175,7 @@ func (p *progress) Start() {
 		// message; close(p.done) above still runs, so Finish does not
 		// wait forever.
 		defer worker.Recover(p.s.logger, "discord-ask-progress")
-		p.s.showWorking(ctx, p.conv, p.running)
+		p.s.showWorking(ctx, p.conv, ph, p.running)
 	}()
 }
 
@@ -186,6 +201,7 @@ func (p *progress) Finish(ctx context.Context) bool {
 	p.Stop()
 	p.mu.Lock()
 	started := p.started
+	ph := p.ph
 	p.mu.Unlock()
 	if !started {
 		return true
@@ -193,6 +209,16 @@ func (p *progress) Finish(ctx context.Context) bool {
 	select {
 	case <-p.done:
 	case <-ctx.Done():
+		if ph != nil {
+			ph.mu.Lock()
+			ph.abandoned = true
+			ph.mu.Unlock()
+			p.s.mu.Lock()
+			if p.s.placeholders[p.conv] == ph {
+				delete(p.s.placeholders, p.conv)
+			}
+			p.s.mu.Unlock()
+		}
 		return false
 	}
 	ok, err := p.s.ClearProgress(ctx, p.conv)
@@ -203,13 +229,15 @@ func (p *progress) Finish(ctx context.Context) bool {
 }
 
 // showWorking posts the placeholder, unless the turn has already ended,
-// then shows the bot typing until ctx ends. The post itself is not cut off
-// when the turn ends, so that Finish knows whether it landed.
-func (s *surface) showWorking(ctx context.Context, conv askchat.Conversation, running func() bool) {
+// then shows the bot typing until ctx ends. The post itself is bounded below
+// Engine's 10s cleanupCtx so Finish rarely times out; if Finish still timed
+// out (ph.abandoned), showWorking cleans up the late placeholder directly so
+// a subsequent turn can never orphan it.
+func (s *surface) showWorking(ctx context.Context, conv askchat.Conversation, ph *placeholder, running func() bool) {
 	if !running() {
 		return
 	}
-	postCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
+	postCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 8*time.Second)
 	defer cancel()
 	stop := buttonRow("Stop", stopPrefix+conv.Thread)
 	if reply := s.privateFor(conv); reply != nil {
@@ -230,9 +258,28 @@ func (s *surface) showWorking(ctx context.Context, conv askchat.Conversation, ru
 		s.logger.Warn("discord ask: posting the placeholder failed", "channel", conv.Place, "err", err)
 		return
 	}
-	s.mu.Lock()
-	s.placeholders[conv] = &placeholder{messageID: posted.ID}
-	s.mu.Unlock()
+	if ph != nil {
+		ph.mu.Lock()
+		abandoned := ph.abandoned
+		stopped := ph.stopped
+		if !abandoned {
+			ph.messageID = posted.ID
+		}
+		ph.mu.Unlock()
+		if abandoned {
+			cleanCtx, cleanCancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cleanCancel()
+			if stopped {
+				none := []component{}
+				if err := s.client.editMessage(cleanCtx, conv.Place, posted.ID, outMessage{Content: stoppedText, Components: &none}); err != nil {
+					s.logger.Warn("discord ask: editing abandoned placeholder failed", "channel", conv.Place, "err", err)
+				}
+			} else if err := s.client.deleteMessage(cleanCtx, conv.Place, posted.ID); err != nil && !isStatus(err, 404) {
+				s.logger.Warn("discord ask: deleting abandoned placeholder failed", "channel", conv.Place, "err", err)
+			}
+			return
+		}
+	}
 	for {
 		if err := s.client.typing(ctx, conv.Place); err != nil && ctx.Err() == nil {
 			s.logger.Debug("discord ask: typing failed", "channel", conv.Place, "err", err)
@@ -282,6 +329,9 @@ func (s *surface) ClearProgress(ctx context.Context, conv askchat.Conversation) 
 	if ok {
 		p.mu.Lock()
 		defer p.mu.Unlock()
+		if p.messageID == "" {
+			return true, nil
+		}
 		if p.stopped {
 			none := []component{}
 			err := s.client.editMessage(ctx, conv.Place, p.messageID, outMessage{Content: stoppedText, Components: &none})

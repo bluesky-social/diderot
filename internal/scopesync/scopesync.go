@@ -15,6 +15,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/prometheus/client_golang/prometheus"
 
+	"github.com/bluesky-social/diderot/internal/events"
 	"github.com/bluesky-social/diderot/internal/qdrantstore"
 )
 
@@ -27,7 +28,7 @@ const (
 // Store is the Qdrant surface used by the delta workers and cutover audit.
 type Store interface {
 	SetScope(ctx context.Context, ids []uint64, scope string) error
-	SetOccurredAt(ctx context.Context, ids []uint64, occurredAt time.Time) error
+	SetOccurredAtBatch(ctx context.Context, batches []qdrantstore.OccurredAtBatch) error
 	DeleteIDs(ctx context.Context, ids []uint64) error
 	ScrollScopes(ctx context.Context, pageSize uint32, visit func(ids []uint64, scopes []string) error) error
 }
@@ -270,19 +271,23 @@ func (s *Service) drainScope(ctx context.Context) (int, int, error) {
 		times = append(times, occurredAt)
 	}
 	sort.Slice(times, func(first, second int) bool { return times[first].Before(times[second]) })
-	for _, occurredAt := range times {
-		pointIDs := byTime[occurredAt]
+	batches := make([]qdrantstore.OccurredAtBatch, len(times))
+	for i, occurredAt := range times {
+		batches[i] = qdrantstore.OccurredAtBatch{
+			IDs:        byTime[occurredAt],
+			OccurredAt: occurredAt,
+		}
+	}
+	if s.Metrics != nil {
+		s.Metrics.scopeCalls.Inc()
+		s.Metrics.scopeBatchSize.Observe(float64(len(work)))
+	}
+	if err := s.Store.SetOccurredAtBatch(ctx, batches); err != nil {
+		persistErr := s.failScope(ctx, ids, err)
 		if s.Metrics != nil {
-			s.Metrics.scopeCalls.Inc()
-			s.Metrics.scopeBatchSize.Observe(float64(len(pointIDs)))
+			s.Metrics.scopeRetried.Add(float64(len(work)))
 		}
-		if err := s.Store.SetOccurredAt(ctx, pointIDs, occurredAt); err != nil {
-			persistErr := s.failScope(ctx, ids, err)
-			if s.Metrics != nil {
-				s.Metrics.scopeRetried.Add(float64(len(work)))
-			}
-			return 0, len(work), errors.Join(fmt.Errorf("scopesync: set recency: %w", err), persistErr)
-		}
+		return 0, len(work), errors.Join(fmt.Errorf("scopesync: set recency: %w", err), persistErr)
 	}
 
 	writtenScopes := make([]string, len(work))
@@ -565,6 +570,7 @@ func (s *Service) pendingScope(ctx context.Context) int64 {
 }
 
 func truncate(value string, limit int) string {
+	value = events.SanitizeText(value)
 	runes := []rune(value)
 	if len(runes) <= limit {
 		return value

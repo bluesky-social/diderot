@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -103,33 +104,34 @@ func (s *Server) loadHealth(ctx context.Context) (health, error) {
 	var h health
 	now := time.Now()
 	var index, captions, documents queueState
+	maxFail := strconv.Itoa(events.MaxFailures)
 	err := s.pool.QueryRow(ctx, `
 		SELECT
 		  (SELECT count(DISTINCT c.event_id) FROM event_chunks c JOIN events e ON e.id = c.event_id
-		    WHERE c.embedded_at IS NULL AND c.failure_count < $1 AND NOT e.deleted),
+		    WHERE c.embedded_at IS NULL AND c.failure_count < `+maxFail+` AND NOT e.deleted),
 		  (SELECT min(c.queued_at) FROM event_chunks c JOIN events e ON e.id = c.event_id
 		    WHERE c.embedded_at IS NULL AND c.failure_count = 0 AND NOT e.deleted),
 		  (SELECT count(DISTINCT event_id) FROM event_chunks
-		    WHERE embedded_at >= now() - make_interval(secs => $2)),
+		    WHERE embedded_at >= now() - make_interval(secs => $1)),
 		  (SELECT count(DISTINCT c.event_id) FROM event_chunks c JOIN events e ON e.id = c.event_id
-		    WHERE c.embedded_at IS NULL AND c.failure_count >= $1 AND NOT e.deleted),
+		    WHERE c.embedded_at IS NULL AND c.failure_count >= `+maxFail+` AND NOT e.deleted),
 		  EXISTS (SELECT 1 FROM event_images),
 		  (SELECT count(*) FROM event_images i JOIN events e ON e.id = i.event_id
-		    WHERE i.captioned_at IS NULL AND i.failure_count < $1 AND NOT e.deleted),
+		    WHERE i.captioned_at IS NULL AND i.failure_count < `+maxFail+` AND NOT e.deleted),
 		  (SELECT min(i.queued_at) FROM event_images i JOIN events e ON e.id = i.event_id
 		    WHERE i.captioned_at IS NULL AND i.failure_count = 0 AND NOT e.deleted),
-		  (SELECT count(*) FROM event_images WHERE captioned_at >= now() - make_interval(secs => $2)),
+		  (SELECT count(*) FROM event_images WHERE captioned_at >= now() - make_interval(secs => $1)),
 		  (SELECT count(*) FROM event_images i JOIN events e ON e.id = i.event_id
-		    WHERE i.captioned_at IS NULL AND i.failure_count >= $1 AND NOT e.deleted),
+		    WHERE i.captioned_at IS NULL AND i.failure_count >= `+maxFail+` AND NOT e.deleted),
 		  EXISTS (SELECT 1 FROM event_documents),
 		  (SELECT count(*) FROM event_documents d JOIN events e ON e.id = d.event_id
-		    WHERE d.extracted_at IS NULL AND d.rejected_reason IS NULL AND d.failure_count < $1 AND NOT e.deleted),
+		    WHERE d.extracted_at IS NULL AND d.rejected_reason IS NULL AND d.failure_count < `+maxFail+` AND NOT e.deleted),
 		  (SELECT min(d.queued_at) FROM event_documents d JOIN events e ON e.id = d.event_id
 		    WHERE d.extracted_at IS NULL AND d.rejected_reason IS NULL AND d.failure_count = 0 AND NOT e.deleted),
-		  (SELECT count(*) FROM event_documents WHERE extracted_at >= now() - make_interval(secs => $2)),
+		  (SELECT count(*) FROM event_documents WHERE extracted_at >= now() - make_interval(secs => $1)),
 		  (SELECT count(*) FROM event_documents d JOIN events e ON e.id = d.event_id
-		    WHERE d.extracted_at IS NULL AND d.rejected_reason IS NULL AND d.failure_count >= $1 AND NOT e.deleted)
-	`, events.MaxFailures, stallAfter.Seconds()).Scan(
+		    WHERE d.extracted_at IS NULL AND d.rejected_reason IS NULL AND d.failure_count >= `+maxFail+` AND NOT e.deleted)
+	`, stallAfter.Seconds()).Scan(
 		&index.Waiting, &index.OldestUntried, &index.Done, &index.GaveUp,
 		&captions.Any, &captions.Waiting, &captions.OldestUntried, &captions.Done, &captions.GaveUp,
 		&documents.Any, &documents.Waiting, &documents.OldestUntried, &documents.Done, &documents.GaveUp,
@@ -222,20 +224,14 @@ func (s *Server) loadHealth(ctx context.Context) (health, error) {
 	}
 
 	if index.GaveUp+captions.GaveUp+documents.GaveUp+summaryState.GaveUp > 0 {
-		failed, _, err := s.failureStore().load(ctx, true)
+		retryable, err := s.failureStore().countRetryableGaveUp(ctx)
 		if err != nil {
 			return h, err
-		}
-		var retryable int
-		for _, item := range failed {
-			if item.Cause.Retryable {
-				retryable++
-			}
 		}
 		if retryable > 0 {
 			h.Attention = append(h.Attention, attentionItem{
 				Text: fmt.Sprintf("%s stopped after %d attempts for a reason that retrying may fix.",
-					countOf(int64(retryable), "item", "items"), events.MaxFailures),
+					countOf(retryable, "item", "items"), events.MaxFailures),
 				Href: failuresPath, LinkText: "Failures",
 			})
 		}

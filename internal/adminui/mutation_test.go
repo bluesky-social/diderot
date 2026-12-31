@@ -92,6 +92,21 @@ func TestSameOriginRequestAcceptsSafeMetadataFallbacks(t *testing.T) {
 	assert.False(t, sameOriginRequest(duplicates, publicOrigin))
 }
 
+func TestIssueCSRFTokenRespectsSessionCookieSecure(t *testing.T) {
+	for _, secure := range []bool{true, false} {
+		s := &Server{sessionCookieSecure: secure}
+		w := httptest.NewRecorder()
+		r := httptest.NewRequest(http.MethodGet, "http://127.0.0.1:9091/admin/", nil)
+		token, err := s.issueCSRFToken(w, r)
+		assert.NoError(t, err)
+		assert.NotEmpty(t, token)
+		cookies := w.Result().Cookies()
+		assert.Len(t, cookies, 1)
+		assert.Equal(t, csrfCookieName, cookies[0].Name)
+		assert.Equal(t, secure, cookies[0].Secure)
+	}
+}
+
 func browserRequest(t *testing.T, mux *http.ServeMux, method, target string, form url.Values, csrfCookie string) *httptest.ResponseRecorder {
 	t.Helper()
 	var body io.Reader

@@ -26,8 +26,8 @@ type FinalResponse struct {
 	Artifacts []ArtifactSelection `json:"artifacts"`
 }
 
-func finalResponseModelOption() model.Option {
-	format := responses.ResponseFormatTextConfigParamOfJSONSchema(finalResponseSchemaName, map[string]any{
+func finalResponseSchemaMap() map[string]any {
+	return map[string]any{
 		"type":                 "object",
 		"additionalProperties": false,
 		"properties": map[string]any{
@@ -51,9 +51,23 @@ func finalResponseModelOption() model.Option {
 			},
 		},
 		"required": []string{"answer", "artifacts"},
-	})
+	}
+}
+
+func finalResponseModelOption() model.Option {
+	format := responses.ResponseFormatTextConfigParamOfJSONSchema(finalResponseSchemaName, finalResponseSchemaMap())
 	format.OfJSONSchema.Strict = param.NewOpt(true)
 	return agenticopenai.WithResponsesText(&responses.ResponseTextConfigParam{Format: format})
+}
+
+// finalResponseModelOptions attaches the terminal JSON schema constraint for
+// both OpenAI Responses (directly via WithResponsesText) and Anthropic
+// Messages (translated by ConfiguredModel into output_config.format).
+func finalResponseModelOptions() []model.Option {
+	return []model.Option{
+		finalResponseModelOption(),
+		withFinalResponseSchema(finalResponseSchemaMap()),
+	}
 }
 
 func decodeFinalResponse(raw string) (FinalResponse, error) {

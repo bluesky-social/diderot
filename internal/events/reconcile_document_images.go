@@ -63,20 +63,21 @@ func ReconcileDocumentImagesTx(ctx context.Context, tx pgx.Tx, eventID, document
 	}
 	current := make([]string, 0, len(images))
 	for _, image := range images {
-		current = append(current, image.SourceImageID)
+		current = append(current, SanitizeText(image.SourceImageID))
 	}
 	if err := deleteDocumentImages(ctx, tx, `event_document_id = $1 AND source_image_id != ALL($2::text[])`, documentID, current); err != nil {
 		return err
 	}
-	for _, image := range images {
+	for i, image := range images {
+		sourceImageID := current[i]
 		if _, err := tx.Exec(ctx, `
 			INSERT INTO event_images
 				(event_id, source_image_id, media_type, occurred_at, storage_key, sha256, bytes, event_document_id)
 			SELECT e.id, $2, $3, e.occurred_at, $4, decode($5, 'hex'), $6, $7 FROM events e WHERE e.id = $1
 			ON CONFLICT (event_id, source_image_id) DO NOTHING
-		`, eventID, image.SourceImageID, defaultMediaType(image.Mimetype), image.StorageKey, image.SHA256Hex,
+		`, eventID, sourceImageID, defaultMediaType(image.Mimetype), image.StorageKey, image.SHA256Hex,
 			image.Bytes, documentID); err != nil {
-			return fmt.Errorf("insert document image %s: %w", image.SourceImageID, err)
+			return fmt.Errorf("insert document image %s: %w", sourceImageID, err)
 		}
 	}
 	return nil

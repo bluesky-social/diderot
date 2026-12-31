@@ -79,6 +79,58 @@ func TestReconcileDocumentsSanitizesFilename(t *testing.T) {
 	}
 }
 
+func TestSanitizeJSONFastPathAndEdgeCases(t *testing.T) {
+	// Clean JSON with benign \u escapes (<, >, &, em-dash) returns unchanged.
+	clean := json.RawMessage(`{"text":"hello \u003c@U123\u003e \u2014 world","n":1234567890123456789}`)
+	if got := SanitizeJSON(clean); string(got) != string(clean) {
+		t.Fatalf("clean JSON altered: got %s, want %s", got, clean)
+	}
+	// Escaped backslash + literal u0000 is preserved (not treated as NUL).
+	literal := json.RawMessage(`{"k":"\\u0000"}`)
+	if got := SanitizeJSON(literal); string(got) != `{"k":"\\u0000"}` {
+		t.Fatalf("literal \\\\u0000 altered: got %s", got)
+	}
+	// Escaped backslash + real \u0000 strips the NUL while preserving the backslash.
+	both := json.RawMessage(`{"k":"a\\\u0000b"}`)
+	if got := SanitizeJSON(both); string(got) != `{"k":"a\\b"}` {
+		t.Fatalf("a\\\\\\u0000b = %s, want {\"k\":\"a\\\\b\"}", got)
+	}
+	// Unpaired UTF-16 surrogate escape is replaced with U+FFFD rather than left raw.
+	surrogate := json.RawMessage(`{"k":"bad\uD800surrogate"}`)
+	gotSurrogate := SanitizeJSON(surrogate)
+	if strings.Contains(string(gotSurrogate), `\uD800`) || strings.Contains(string(gotSurrogate), `\ud800`) {
+		t.Fatalf("unpaired surrogate not sanitized: %s", gotSurrogate)
+	}
+	// Malformed escape hiding a NUL byte within 5 bytes after \u must still trigger sanitization.
+	hiddenNul := json.RawMessage("{\"k\":\"\\u00\x000\"}")
+	if !needsJSONSanitize(hiddenNul) {
+		t.Fatal("needsJSONSanitize missed NUL byte inside malformed \\u escape")
+	}
+}
+
+func BenchmarkSanitizeJSON(b *testing.B) {
+	items := make([]map[string]any, 400)
+	for i := range items {
+		items[i] = map[string]any{
+			"id":    i,
+			"name":  "channel-name-example",
+			"topic": "Engineering updates \u003c#C123\u003e",
+			"ok":    true,
+		}
+	}
+	state64K, err := json.Marshal(map[string]any{"channels": items})
+	if err != nil {
+		b.Fatal(err)
+	}
+	b.Run("clean_state_64KiB", func(b *testing.B) {
+		b.ReportAllocs()
+		b.SetBytes(int64(len(state64K)))
+		for b.Loop() {
+			_ = SanitizeJSON(state64K)
+		}
+	})
+}
+
 // TestSanitizeRawJSONKeyCollisionIsDeterministic: object keys that
 // collide after NUL-stripping (e.g. "a" and "a\x00", both -> "a") must not
 // resolve in Go's randomized map iteration order, or the same input could

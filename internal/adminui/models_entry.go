@@ -356,7 +356,7 @@ func (s *Server) handleModelEntry(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) renderModelEntry(w http.ResponseWriter, r *http.Request, data modelEntryData, code int) {
-	token, err := issueCSRFToken(w, r)
+	token, err := s.issueCSRFToken(w, r)
 	if err != nil {
 		http.Error(w, "CSRF token failed", http.StatusInternalServerError)
 		return

@@ -252,7 +252,7 @@ func (s *Server) handleOperationsJobs(w http.ResponseWriter, r *http.Request) {
 		last := data.Jobs[len(data.Jobs)-1]
 		data.Pages.ForwardURL = "?" + url.Values{"before": {formatAuditCursor(last.RequestedAt, last.ID)}}.Encode()
 	}
-	if data.CSRFToken, err = issueCSRFToken(w, r); err != nil {
+	if data.CSRFToken, err = s.issueCSRFToken(w, r); err != nil {
 		s.logger.Error("admin jobs CSRF token failed", "err", err)
 		http.Error(w, "CSRF token failed", http.StatusInternalServerError)
 		return

@@ -297,7 +297,8 @@ func (s *ArtifactStore) HydrateHistory(ctx context.Context, sessionID uuid.UUID,
 			msgCopy := *msg
 			msgCopy.ContentBlocks = append([]*schema.ContentBlock(nil), msg.ContentBlocks...)
 			msgCopy.ContentBlocks[blockIndex] = &blockCopy
-			out[i].Message = &msgCopy
+			msg = &msgCopy
+			out[i].Message = msg
 		}
 	}
 	return out

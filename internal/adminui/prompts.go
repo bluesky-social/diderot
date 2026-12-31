@@ -203,7 +203,7 @@ func (s *Server) handlePrompts(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		data.KeepExample, data.OrgVersion = true, row.Version
-		if data.CSRFToken, err = issueCSRFToken(w, r); err != nil {
+		if data.CSRFToken, err = s.issueCSRFToken(w, r); err != nil {
 			http.Error(w, "CSRF token failed", http.StatusInternalServerError)
 			return
 		}
@@ -490,7 +490,7 @@ func (s *Server) loadPromptChange(ctx context.Context, key string, release int64
 }
 
 func (s *Server) renderPrompt(w http.ResponseWriter, r *http.Request, data promptPageData, status int) {
-	token, err := issueCSRFToken(w, r)
+	token, err := s.issueCSRFToken(w, r)
 	if err != nil {
 		s.logger.Error("admin prompt CSRF token failed", "err", err)
 		http.Error(w, "CSRF token failed", http.StatusInternalServerError)
@@ -779,7 +779,7 @@ func (s *Server) handlePromptVersion(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !data.Live {
-		if data.CSRFToken, err = issueCSRFToken(w, r); err != nil {
+		if data.CSRFToken, err = s.issueCSRFToken(w, r); err != nil {
 			http.Error(w, "CSRF token failed", http.StatusInternalServerError)
 			return
 		}

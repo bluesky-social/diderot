@@ -36,6 +36,7 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -527,6 +528,7 @@ func (s *DBSink) upsertTx(ctx context.Context, e Event, sideWrite SideWrite) (Up
 		existing AS MATERIALIZED (
 			SELECT id,
 			       ` + chunksDirtyCondition + ` AS chunks_dirty,
+			       (scope IS DISTINCT FROM @scope) AS scope_dirty,
 			       ` + rowDirtyCondition + ` AS row_dirty,
 			       ` + staleCondition + ` AS stale
 			  FROM events
@@ -556,13 +558,14 @@ func (s *DBSink) upsertTx(ctx context.Context, e Event, sideWrite SideWrite) (Up
 			 WHERE e.id = existing.id
 			   AND existing.row_dirty
 			   AND NOT existing.stale
-			RETURNING e.id, existing.chunks_dirty
+			RETURNING e.id, existing.chunks_dirty, existing.scope_dirty
 		)
 		SELECT
 			(SELECT id FROM ins)      AS inserted_id,
 			(SELECT id FROM existing) AS existing_id,
 			EXISTS (SELECT 1 FROM upd) AS row_updated,
 			COALESCE((SELECT chunks_dirty FROM upd), false) AS chunks_dirty,
+			COALESCE((SELECT scope_dirty FROM upd), false) AS scope_dirty,
 			COALESCE((SELECT stale FROM existing), false) AS stale
 	`
 	// expectedUpdatedAt stays an untyped nil (-> SQL NULL) when the
@@ -597,6 +600,7 @@ func (s *DBSink) upsertTx(ctx context.Context, e Event, sideWrite SideWrite) (Up
 		existingID  *int64
 		rowUpdated  bool
 		chunksDirty bool
+		scopeDirty  bool
 		stale       bool
 	)
 	// Concurrent-first-insert race: two transactions upserting the same
@@ -618,7 +622,7 @@ func (s *DBSink) upsertTx(ctx context.Context, e Event, sideWrite SideWrite) (Up
 	// attempts) still errors instead of spinning forever.
 	const maxUpsertAttempts = 3
 	for attempt := 1; attempt <= maxUpsertAttempts; attempt++ {
-		err = tx.QueryRow(ctx, upsertSQL, args).Scan(&insertedID, &existingID, &rowUpdated, &chunksDirty, &stale)
+		err = tx.QueryRow(ctx, upsertSQL, args).Scan(&insertedID, &existingID, &rowUpdated, &chunksDirty, &scopeDirty, &stale)
 		if err != nil {
 			return UpsertResult{}, nil, fmt.Errorf("events: upsert row: %w", err)
 		}
@@ -735,8 +739,8 @@ func (s *DBSink) upsertTx(ctx context.Context, e Event, sideWrite SideWrite) (Up
 			       scope_sync_last_error = NULL
 			 WHERE event_id = $1
 			   AND kind <> 'text'
-			   AND occurred_at IS DISTINCT FROM $2
-		`, eventID, e.OccurredAt); err != nil {
+			   AND ($3 OR occurred_at IS DISTINCT FROM $2)
+		`, eventID, e.OccurredAt, scopeDirty); err != nil {
 			return UpsertResult{}, nil, fmt.Errorf("events: refresh non-text chunk recency: %w", err)
 		}
 
@@ -972,20 +976,19 @@ func (s *DBSink) deletePatternTx(ctx context.Context, source, externalIDPrefix, 
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 
-	// LIKE with an escaped literal prefix + ESCAPE '\'. The pattern
-	// (<prefix> || '%') is safe because escapeLike quotemines
-	// backslash, %, and _ in the caller-supplied prefix.
+	// Prefix match via the ^@ operator so parameterized queries use the
+	// SP-GiST index (idx_events_external_id_prefix) even under pgx generic plans.
 	rows, err := tx.Query(ctx, `
 		UPDATE events
 		   SET deleted    = true,
 		       body       = '',
 		       title      = NULL,
 		       updated_at = now()
-		 WHERE source = $1 AND external_id LIKE $2 || '%' ESCAPE '\'
+		 WHERE source = $1 AND external_id ^@ $2
 		   AND ($3 = '' OR raw->>'event_kind' = $3)
 		   AND deleted = false
 		RETURNING id
-	`, source, escapeLike(externalIDPrefix), eventKind)
+	`, source, externalIDPrefix, eventKind)
 	if err != nil {
 		return DeleteResult{}, nil, fmt.Errorf("events: pattern tombstone rows: %w", err)
 	}
@@ -1002,20 +1005,16 @@ func (s *DBSink) deletePatternTx(ctx context.Context, source, externalIDPrefix, 
 		return DeleteResult{Existed: false}, nil, nil
 	}
 
-	var chunkIDs []uint64
-	for _, eventID := range eventIDs {
-		crows, err := tx.Query(ctx,
-			`DELETE FROM event_chunks WHERE event_id = $1 RETURNING id`,
-			eventID,
-		)
-		if err != nil {
-			return DeleteResult{}, nil, fmt.Errorf("events: delete chunks: %w", err)
-		}
-		ids, err := scanIDs(crows)
-		if err != nil {
-			return DeleteResult{}, nil, fmt.Errorf("events: scan chunk ids: %w", err)
-		}
-		chunkIDs = append(chunkIDs, ids...)
+	crows, err := tx.Query(ctx,
+		`DELETE FROM event_chunks WHERE event_id = ANY($1) RETURNING id`,
+		eventIDs,
+	)
+	if err != nil {
+		return DeleteResult{}, nil, fmt.Errorf("events: delete chunks: %w", err)
+	}
+	chunkIDs, err := scanIDs(crows)
+	if err != nil {
+		return DeleteResult{}, nil, fmt.Errorf("events: scan chunk ids: %w", err)
 	}
 
 	if err := tx.Commit(ctx); err != nil {
@@ -1045,7 +1044,7 @@ func (s *DBSink) Rescope(ctx context.Context, source, externalIDPrefix, scope st
 		WITH changed AS (
 			UPDATE events
 			   SET scope = $3, updated_at = now()
-			 WHERE source = $1 AND starts_with(external_id, $2)
+			 WHERE source = $1 AND external_id ^@ $2
 			   AND deleted = false AND scope <> $3
 			RETURNING id
 		), queued AS (
@@ -1080,17 +1079,6 @@ func (s *DBSink) ExternalIDs(ctx context.Context, source string) ([]string, erro
 	return ids, nil
 }
 
-// escapeLike escapes LIKE metacharacters so a caller-supplied literal
-// can be prefix-matched via LIKE ... ESCAPE '\' without acting as a
-// wildcard. Backslash itself is escaped first so the remaining
-// replacements stay unambiguous.
-func escapeLike(s string) string {
-	s = strings.ReplaceAll(s, `\`, `\\`)
-	s = strings.ReplaceAll(s, `%`, `\%`)
-	s = strings.ReplaceAll(s, `_`, `\_`)
-	return s
-}
-
 // insertChunks writes the new chunk rows for an event. Called inside
 // an open tx. Uses a single parameterized insert with per-chunk rows;
 // arg count stays well within pgx's 65k limit for any realistic event.
@@ -1103,28 +1091,15 @@ func escapeLike(s string) string {
 // events row and these chunks are written in the same tx, so they
 // can't drift.
 func insertChunks(ctx context.Context, tx pgx.Tx, eventID int64, chunks []string, contextPrefix string, occurredAt time.Time) error {
-	// Build "INSERT INTO event_chunks (event_id, chunk_idx, content,
-	// context_prefix, occurred_at) VALUES ($1,$2,$3,$4,$5),($6,$7,$8,$9,$10),..."
-	// in one round-trip.
-	const cols = 5
-	args := make([]any, 0, len(chunks)*cols)
-	var placeholders []byte
 	var prefixArg any
 	if contextPrefix != "" {
 		prefixArg = contextPrefix
 	}
-	for i, c := range chunks {
-		if i > 0 {
-			placeholders = append(placeholders, ',')
-		}
-		base := i*cols + 1
-		placeholders = append(placeholders, '(')
-		placeholders = append(placeholders, fmt.Sprintf("$%d,$%d,$%d,$%d,$%d", base, base+1, base+2, base+3, base+4)...)
-		placeholders = append(placeholders, ')')
-		args = append(args, eventID, i, c, prefixArg, occurredAt)
-	}
-	sql := "INSERT INTO event_chunks (event_id, chunk_idx, content, context_prefix, occurred_at) VALUES " + string(placeholders)
-	_, err := tx.Exec(ctx, sql, args...)
+	_, err := tx.Exec(ctx, `
+		INSERT INTO event_chunks (event_id, chunk_idx, content, context_prefix, occurred_at)
+		SELECT $1, (t.ordinality - 1)::int, t.content, $2, $3
+		  FROM unnest($4::text[]) WITH ORDINALITY AS t(content, ordinality)
+	`, eventID, prefixArg, occurredAt, chunks)
 	if err != nil {
 		return fmt.Errorf("events: insert chunks: %w", err)
 	}
@@ -1226,6 +1201,9 @@ func sanitizeEvent(e Event) Event {
 // State.Update, which marshal arbitrary connector-supplied values into
 // source_state.value, reuse this).
 func SanitizeJSON(raw json.RawMessage) json.RawMessage {
+	if !needsJSONSanitize(raw) {
+		return raw
+	}
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.UseNumber()
 	var v any
@@ -1295,6 +1273,37 @@ func sanitizeJSONValue(v any) any {
 		// json.Number, bool, nil.
 		return val
 	}
+}
+
+// needsJSONSanitize reports whether raw may contain bytes or JSON escapes
+// that Postgres jsonb rejects or SanitizeText would alter: invalid UTF-8,
+// literal NUL bytes, \u0000 escapes, or UTF-16 surrogate escapes (\uD800-\uDFFF).
+// Clean JSON (the overwhelming common case) skips decoding and re-marshaling.
+func needsJSONSanitize(raw []byte) bool {
+	if !utf8.Valid(raw) {
+		return true
+	}
+	for i := 0; i < len(raw); i++ {
+		switch raw[i] {
+		case 0:
+			return true
+		case '\\':
+			if i+1 < len(raw) && raw[i+1] == 'u' {
+				if i+5 >= len(raw) {
+					return true
+				}
+				h0, h1, h2, h3 := raw[i+2], raw[i+3], raw[i+4], raw[i+5]
+				if h0 == '0' && h1 == '0' && h2 == '0' && h3 == '0' {
+					return true
+				}
+				if (h0 == 'd' || h0 == 'D') &&
+					(h1 == '8' || h1 == '9' || (h1 >= 'a' && h1 <= 'f') || (h1 >= 'A' && h1 <= 'F')) {
+					return true
+				}
+			}
+		}
+	}
+	return false
 }
 
 // nullable turns "" into a typed nil so pgx encodes it as SQL NULL.

@@ -375,15 +375,30 @@ func monitorLock(ctx context.Context, conn *pgx.Conn, opts PostgresOptions, key 
 	defer closeLockConn(conn)
 	high := int64(uint32(uint64(key) >> 32))
 	low := int64(uint32(uint64(key)))
-	ticker := time.NewTicker(opts.CheckInterval)
-	defer ticker.Stop()
 	for {
-		select {
-		case <-ctx.Done():
-			return nil
-		case <-release:
-			return nil
-		case <-ticker.C:
+		// Schedule each check at heldSince + CheckInterval rather than
+		// time.Now() + CheckInterval so a slow acquireLock (whose heldSince
+		// was stamped before pg_try_advisory_lock) does not eat into the first
+		// heldQuery's CheckTimeout budget.
+		if wait := time.Until(heldSince.Add(opts.CheckInterval)); wait > 0 {
+			timer := time.NewTimer(wait)
+			select {
+			case <-ctx.Done():
+				timer.Stop()
+				return nil
+			case <-release:
+				timer.Stop()
+				return nil
+			case <-timer.C:
+			}
+		} else {
+			select {
+			case <-ctx.Done():
+				return nil
+			case <-release:
+				return nil
+			default:
+			}
 		}
 		start := time.Now()
 		checkCtx, cancel := context.WithDeadline(ctx, heldSince.Add(opts.renewDeadline()))

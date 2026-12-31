@@ -521,15 +521,16 @@ func (w *SyncWorker) SweepOne(ctx context.Context, c *Claim) error {
 			}
 			disp, ingErr := w.backfill.ingestMessageCore(ctx, c.ChannelID, msg, ingestPathSync)
 			if ingErr != nil {
-				// Per-message failure: count + continue. Don't fail
-				// the whole sweep over one parse-error or one row's
-				// upsert hiccup; the cursor advances regardless and
-				// the next sweep's NoChange short-circuit handles
-				// the dedup.
-				w.metrics.messages.WithLabelValues("parse_error", tier).Inc()
-				w.logger.Warn("sync worker: ingest failed; skipping",
-					"channel", c.ChannelID, "ts", msg.Timestamp, "err", ingErr)
-				continue
+				var parseErr parseMessageError
+				if errors.As(ingErr, &parseErr) {
+					// Deterministic malformed payload: count + skip so one
+					// unparseable Slack message never stalls the channel.
+					w.metrics.messages.WithLabelValues("parse_error", tier).Inc()
+					w.logger.Warn("sync worker: parse failed; skipping",
+						"channel", c.ChannelID, "ts", msg.Timestamp, "err", ingErr)
+					continue
+				}
+				return fmt.Errorf("ingest message %s: %w", msg.Timestamp, ingErr)
 			}
 			w.metrics.messages.WithLabelValues(disp, tier).Inc()
 

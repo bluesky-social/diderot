@@ -34,10 +34,12 @@ The image is `gcr.io/distroless/static` with the static `diderot` binary at
 [Atlas](https://atlasgo.io) community edition at `/usr/local/bin/atlas`,
 which applies the migrations embedded in `diderot`. The entrypoint is
 `diderot` and the default argument `serve`; pass another command
-(`qdrant-audit`, `reset-admin`) to run that instead. Its health check runs
-`diderot probe healthz`; readiness (`probe readyz`) is the orchestrator's
-to schedule, since it can cost a model call. It runs as `nonroot`, UID and
-GID 65532, and has no shell. Diderot's licences and those of everything
+(`qdrant-audit`, `reset-admin`) to run that instead. Its health check runs `diderot probe healthz` for liveness. Configure
+`diderot probe readyz` or HTTP `/readyz` in your orchestrator for traffic
+routing (`/readyz` only reads cached state; each replica runs its periodic
+Ask model probe on `DIDEROT_ASK_READINESS_INTERVAL` regardless of how often
+`/readyz` is polled — see [Health](#health)). It runs as `nonroot`, UID and
+GID 65532, and has no shell. Diderot's licenses and those of everything
 compiled into it are under `/usr/share/doc/diderot/`.
 
 **Postgres 14 or later.** Postgres holds every event, setting, secret (sealed),
@@ -68,7 +70,7 @@ tests against Postgres 18.
 
 **Qdrant.** Qdrant holds the vectors that retrieval searches; Postgres can
 rebuild them ([Backup and restore](#backup-and-restore)). The project runs
-Qdrant 1.20. Diderot talks to its gRPC port (6334) only. It creates one
+Qdrant 1.21. Diderot talks to its gRPC port (6334) only. It creates one
 collection when an administrator chooses the embedding model on the Models
 page, named after the model and its dimension
 (`diderot_chunks_<model>_<dim>`), so another model starts a new collection
@@ -102,17 +104,19 @@ a bucket, attachments are not indexed.
 
 **Outbound access** to whatever the connectors you enable talk to: Slack
 (Socket Mode is an outbound WebSocket, so Slack needs no inbound route),
-Notion, Linear, Zendesk, Tavily, your Sourcebot, and the servers of your
-[tool connections](mcp-servers.md).
+Discord (REST API and Gateway WebSocket), Notion, Linear, Zendesk, Tavily,
+your Sourcebot, PagerDuty, your [tool connections](mcp-servers.md), and
+(unless **Published facts** is turned off on the Models page) `models.dev`
+and `raw.githubusercontent.com`.
 
 ## Replicas and the leader
 
 Every replica serves HTTP, answers Ask (`POST /v1/ask`, and so `diderot
 ask`, and the MCP `ask` tool), checks the model provider for readiness, and
 polls the database for setting changes. Work that must run once per
-deployment runs only on the elected leader: the Slack connector, and with
-it the answers to `@diderot` in Slack, the embedder, every connector's
-sync, session ingest and summaries, scheduled reports, PagerDuty
+deployment runs only on the elected leader: the Slack and Discord connectors
+(including chat Ask answers and thread summaries), the embedder, every
+connector's sync, session ingest and summaries, scheduled reports, PagerDuty
 investigations, and the workers that keep Qdrant in step with Postgres.
 
 **What more replicas buy.** Behind a load balancer, Ask over the API and
@@ -234,46 +238,49 @@ All four listeners speak plain HTTP; terminate TLS in front of them.
 
 - **`/healthz`** answers 200 whenever the listener is up. Use it for
   liveness and startup.
-- **`/readyz`** answers 200 once the replica has started, except while
-  `DIDEROT_ASK_ENABLED=true`: then it answers 503 until the replica has
-  built its Ask once, which connects to each
-  [tool connection](mcp-servers.md) that is on (one that doesn't answer
-  delays it by that connection's request timeout), and until a request
-  of a few tokens to Ask's model succeeds. It repeats that request every
-  `DIDEROT_ASK_READINESS_INTERVAL` (30 seconds by default; each one is
-  billed), and answers 503 while it fails. It also answers 503, with the
-  reason in its body (`reasons`) and in the replica's log, while the
-  replica can't run the models as they are saved: a provider that is on
-  and in use has no key (its `DIDEROT_PROVIDER_<NAME>_KEY` was left out, or
-  the saved key can't be read), a job's saved model has no usable entry,
-  jobs are saved with no embedding model while passages have vectors (the
-  `models` row was overwritten), or the embedding model's Qdrant
-  collection can't be opened or has another shape. So a rollout whose new
-  replicas would come up with search or a job off stops, as one whose
-  replicas could not start does. None of these can be caused from the admin
-  pages, which refuse the changes that would: a provider an administrator
-  turned off, a job given no model, and a server nobody has set up yet are
-  ready. Postgres is checked once, at startup, and Qdrant when the
-  collection is opened, and never again: during a database outage `/readyz`
-  stays 200 while requests fail. A provider outage or a revoked key, on the
-  other hand, makes every replica unready at once, which takes the UI and
-  the API out of your load balancer even though retrieval doesn't need that
-  model. That is what you want during a rollout (a bad key stops it); if you
-  would rather stay up, probe readiness with `/healthz` and alert on
-  `diderot_ask_gateway_last_success_timestamp_seconds` instead.
+- **`/readyz`** answers 200 once the replica has started, with the following
+  exceptions (returning 503 with `reasons` in the response body and log):
+  - **Ask readiness.** When `DIDEROT_ASK_ENABLED=true` and an Ask model is
+    configured, `/readyz` waits for the replica's first Ask build (which
+    connects to each enabled [tool connection](mcp-servers.md), delaying
+    readiness by any unresponsive connection's timeout) and a passing probe
+    request to Ask's model. Each replica repeats that probe every
+    `DIDEROT_ASK_READINESS_INTERVAL` (default 30s; each probe may be billed),
+    and returns 503 while it fails. When no Ask model is selected yet (such as
+    a fresh unconfigured install), this check does not block readiness.
+  - **Model or collection faults.** Unready if the replica cannot run the saved
+    model configuration: an enabled in-use provider has no readable key, a
+    job's saved model has no usable entry, jobs are saved without an embedding
+    model while chunks already have vectors, or the embedding model's Qdrant
+    collection cannot be opened or has a mismatched shape. These stop a broken
+    rollout; normal admin UI actions (disabling a provider, leaving a job
+    unassigned, or running a fresh unconfigured server) keep `/readyz` 200.
+  - **What it does not re-check.** Postgres is checked only at startup and
+    Qdrant only when opening the collection, so `/readyz` stays 200 during a
+    subsequent database outage while requests fail.
+  - **Provider-outage trade-off.** If the Ask model becomes unreachable or
+    rejects its key, each replica becomes unready when its own probe fails;
+    once the load balancer removes all replicas, the UI and retrieval API
+    become unavailable too. Switching your readiness probe to `/healthz` keeps
+    routing traffic during Ask provider outages, but also bypasses the model
+    and Qdrant collection rollout checks above. Alert on
+    `diderot_ask_gateway_last_success_timestamp_seconds` and verify rollout
+    readiness separately if you do. (Retrieval still depends on its embedding
+    provider.)
 - Probe port 9092 with HTTP probes. `diderot probe healthz` and
   `diderot probe readyz` are the same checks as exec commands, for a
   runtime that can only run a command in the container (the image has no
   shell or curl): they request the public listener, `DIDEROT_LISTEN_ADDR`
   (with `127.0.0.1` in place of an empty or all-interfaces host), with a
   2-second timeout, and exit non-zero on anything but a 2xx.
-- **Startup.** Nothing listens until the server has applied migrations
-  (bounded at 2 minutes), loaded its settings, seeded the prompt catalog,
-  and checked Qdrant and its collection. On an empty database this takes
-  seconds, since the whole schema is one migration; give the startup probe
-  a few minutes anyway, for the migrations a later release brings. A
-  failure in any of these steps exits the process with the reason in its
-  log.
+- **Startup.** Before opening listeners, the server applies migrations
+  (bounded at 2 minutes), loads its settings, seeds the prompt catalog, and
+  initializes corpus readers. On an empty database this takes only a few
+  seconds; still give the startup probe a few minutes to accommodate larger
+  data migrations in future releases. Failure in these startup steps exits the
+  process with the reason in its log. Qdrant collection opening runs
+  asynchronously once an embedding model is configured: a Qdrant failure keeps
+  `/readyz` at 503 and retries rather than exiting.
 - **Shutdown.** On SIGTERM a replica starts no new Ask turn: a `/v1/ask`
   request or MCP `ask` call that reaches it from then on is refused with
   "ask is unavailable on this replica; retry" (a 503 for `/v1/ask`), and

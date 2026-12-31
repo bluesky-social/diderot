@@ -198,3 +198,24 @@ func TestDocumentPicturesAreNotRecordedForADeletedEvent(t *testing.T) {
 		t.Fatalf("a deleted event got images: %v", images)
 	}
 }
+
+func TestReconcileDocumentImagesSanitizesNulBytes(t *testing.T) {
+	pool := getReconcilePool(t)
+	ctx := context.Background()
+	eventID := seedReconcileEvent(t, pool, "C1:2.0")
+	if err := ReconcileDocuments(ctx, pool, eventID, []DocumentRef{{SourceFileID: "FDOC", Filename: "shots.docx", Mimetype: "application/msword", DocFormat: "docx"}}); err != nil {
+		t.Fatal(err)
+	}
+	var documentID int64
+	if err := pool.QueryRow(ctx, `SELECT id FROM event_documents WHERE event_id = $1`, eventID).Scan(&documentID); err != nil {
+		t.Fatal(err)
+	}
+	if err := ReconcileDocumentImages(ctx, pool, eventID, documentID, []DocumentImage{{
+		SourceImageID: "FDOC/word/media/img\x001.png", Mimetype: "image/png", StorageKey: "slack/ab/abcd.png", SHA256Hex: "abcd", Bytes: 128,
+	}}); err != nil {
+		t.Fatalf("ReconcileDocumentImages rejected NUL byte in picture name: %v", err)
+	}
+	if images, _ := imagesAndCaptions(t, pool, eventID); !equalStrings(images, []string{"FDOC/word/media/img1.png"}) {
+		t.Fatalf("stored images = %v, want sanitized name", images)
+	}
+}

@@ -13,6 +13,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/bluesky-social/diderot/internal/ask"
+	"github.com/bluesky-social/diderot/internal/retrieve"
 	"github.com/bluesky-social/diderot/internal/worker"
 )
 
@@ -174,9 +175,10 @@ type Question struct {
 	// question was not marked seen, and is not marked answered.
 	KnownSession bool
 	// Asker is the asker's identity, or nil for the engine to resolve.
-	Asker         *ask.AskerInfo
-	AllowedScopes []string
-	CorpusOnly    bool
+	Asker                *ask.AskerInfo
+	AllowedScopes        []string
+	ExcludeConversations []retrieve.Conversation
+	CorpusOnly           bool
 	// Timeout, when set, bounds the turn instead of TurnTimeout: a
 	// surface whose answer must land within a window (a Discord
 	// interaction's token) sets it.
@@ -328,8 +330,9 @@ func (e *Engine) RunTurn(parent context.Context, q Question) {
 		Asker:          askerInfo,
 		ThreadContext:  q.ThreadContext,
 		ContextThrough: q.ContextThrough,
-		AllowedScopes:  append([]string(nil), q.AllowedScopes...),
-		CorpusOnly:     q.CorpusOnly,
+		AllowedScopes:        append([]string(nil), q.AllowedScopes...),
+		ExcludeConversations: append([]retrieve.Conversation(nil), q.ExcludeConversations...),
+		CorpusOnly:           q.CorpusOnly,
 	})
 	// Answer and error delivery come first; a status call that has not
 	// started never will.
@@ -341,7 +344,9 @@ func (e *Engine) RunTurn(parent context.Context, q Question) {
 		finished = true
 		cleanup()
 		if !q.KnownSession {
-			e.Surface.MarkQuestion(ctx, q.Place, q.MessageID, MarkStopped)
+			markCtx, cancelMark := context.WithTimeout(parent, 10*time.Second)
+			e.Surface.MarkQuestion(markCtx, q.Place, q.MessageID, MarkStopped)
+			cancelMark()
 		}
 		return
 	}
@@ -353,7 +358,11 @@ func (e *Engine) RunTurn(parent context.Context, q Question) {
 		cleanup()
 		return
 	}
-	if _, err := e.Deliver(ctx, q.Conversation, sessionIDText, turn.AssistantTurn, turn.Reply, turn.IncompleteReason, ""); err != nil {
+	// Bound delivery from parent (not the turn-timeout ctx) so an answer the
+	// model finished right before the turn deadline is still posted.
+	deliverCtx, cancelDeliver := context.WithTimeout(parent, 30*time.Second)
+	defer cancelDeliver()
+	if _, err := e.Deliver(deliverCtx, q.Conversation, sessionIDText, turn.AssistantTurn, turn.Reply, turn.IncompleteReason, ""); err != nil {
 		e.logger().Warn("ask: answer post failed",
 			"channel", q.Place, "thread_ts", q.Thread, "err", err)
 		// Earlier chunks that landed stay visible.
@@ -365,12 +374,12 @@ func (e *Engine) RunTurn(parent context.Context, q Question) {
 	// Progress comes down only after every chunk is confirmed.
 	finished = true
 	cleanup()
-	if err := e.DeliverArtifacts(ctx, q.Conversation, string(e.Surface.Name()), sessionID, turn.AssistantTurn, turn.Artifacts); err != nil {
+	if err := e.DeliverArtifacts(deliverCtx, q.Conversation, string(e.Surface.Name()), sessionID, turn.AssistantTurn, turn.Artifacts); err != nil {
 		e.logger().Warn("ask: panel artifact delivery failed", "channel", q.Place, "thread_ts", q.Thread, "session_id", sessionID, "err", err)
-		e.PostNotice(ctx, q.Conversation, "the answer is complete, but I couldn't attach one or more selected panel images. The render remains available in the Ask session.")
+		e.PostNotice(deliverCtx, q.Conversation, "the answer is complete, but I couldn't attach one or more selected panel images. The render remains available in the Ask session.")
 	}
 	if !q.KnownSession {
-		e.Surface.MarkQuestion(ctx, q.Place, q.MessageID, MarkAnswered)
+		e.Surface.MarkQuestion(deliverCtx, q.Place, q.MessageID, MarkAnswered)
 	}
 }
 

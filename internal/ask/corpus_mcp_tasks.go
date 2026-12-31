@@ -159,10 +159,11 @@ func (s *corpusTaskStore) middleware(next mcp.MethodHandler) mcp.MethodHandler {
 		if err != nil {
 			return toolError(err), nil
 		}
-		release, ok := lease.Runner.Hold()
+		heldRunner, release, ok := lease.Runner.Hold()
 		if !ok {
 			return toolError(ErrUnavailable), nil
 		}
+		lease.Runner = heldRunner
 		// create hands the hold off to the task's own background goroutine
 		// (which releases it once the task's result is recorded) only once
 		// it has launched that goroutine. A panic anywhere in create

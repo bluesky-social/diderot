@@ -6,10 +6,12 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/cloudwego/eino/components/model"
 	"github.com/cloudwego/eino/schema"
+	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -336,4 +338,61 @@ func TestClaudeBaseURL(t *testing.T) {
 
 	_, err = claudeBaseURL("https://gateway.example/v1?x=1")
 	require.ErrorContains(t, err, "query or fragment")
+}
+
+func TestClaudeModelSendsSchemaHeadersAndToolChoiceNone(t *testing.T) {
+	t.Parallel()
+
+	var (
+		mu   sync.Mutex
+		reqs []recordedModelRequest
+	)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		reqs = append(reqs, decodeModelRequest(t, r))
+		mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"id":"msg_1","type":"message","role":"assistant","model":"claude-sonnet-5","content":[{"type":"text","text":"{\"answer\":\"ok\",\"artifacts\":[]}"}],"stop_reason":"end_turn","usage":{"input_tokens":10,"output_tokens":5}}`))
+	}))
+	defer server.Close()
+
+	mdl, err := NewModel(context.Background(), ModelConfig{
+		BaseURL: server.URL,
+		APIKey:  "secret",
+		Model: modelregistry.Model{
+			ID:               "claude-sonnet-5",
+			Protocols:        []modelregistry.Protocol{modelregistry.ProtocolMessages},
+			ReasoningEfforts: []string{"low", "medium", "high"},
+		},
+		MaxTokens:       1024,
+		ReasoningEffort: "medium",
+	})
+	require.NoError(t, err)
+
+	sessionID := uuid.MustParse("01900000-0000-7000-8000-000000000009")
+	opts, err := askRunModelOptions(AskRunMetadata{SessionID: sessionID}, finalResponseModelOptions()...)
+	require.NoError(t, err)
+	child := expiredChildState()
+	require.True(t, child.beginForcedReport())
+	ctx := withInvestigateChildState(WithReasoningEffort(context.Background(), "high"), child)
+	opts = appendForcedReportToolChoice(ctx, opts)
+
+	_, err = mdl.Generate(ctx, []*schema.AgenticMessage{NewAgenticUserText("hi")}, opts...)
+	require.NoError(t, err)
+
+	mu.Lock()
+	require.Len(t, reqs, 1)
+	req := reqs[0]
+	mu.Unlock()
+
+	require.Equal(t, sessionID.String(), req.header.Get("x-agent-parent-session-id"))
+	oc, ok := req.body["output_config"].(map[string]any)
+	require.True(t, ok, "output_config missing from Messages request: %+v", req.body)
+	require.Equal(t, "high", oc["effort"], "effort must be preserved alongside structured output format")
+	format, ok := oc["format"].(map[string]any)
+	require.True(t, ok, "output_config.format missing from Messages request: %+v", oc)
+	require.Equal(t, "json_schema", format["type"])
+	tc, ok := req.body["tool_choice"].(map[string]any)
+	require.True(t, ok, "tool_choice missing from forced-report Messages request: %+v", req.body)
+	require.Equal(t, "none", tc["type"])
 }

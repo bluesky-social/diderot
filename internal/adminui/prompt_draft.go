@@ -203,7 +203,7 @@ func (s *Server) handlePromptDraft(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "prompt draft query failed", http.StatusInternalServerError)
 		return
 	}
-	if data.CSRFToken, err = issueCSRFToken(w, r); err != nil {
+	if data.CSRFToken, err = s.issueCSRFToken(w, r); err != nil {
 		http.Error(w, "CSRF token failed", http.StatusInternalServerError)
 		return
 	}
@@ -452,7 +452,7 @@ func (s *Server) handlePromptShipped(w http.ResponseWriter, r *http.Request) {
 		data.Items = append(data.Items, item)
 	}
 	if len(data.Items) > 0 {
-		if data.CSRFToken, err = issueCSRFToken(w, r); err != nil {
+		if data.CSRFToken, err = s.issueCSRFToken(w, r); err != nil {
 			http.Error(w, "CSRF token failed", http.StatusInternalServerError)
 			return
 		}

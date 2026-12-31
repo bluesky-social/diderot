@@ -597,7 +597,7 @@ func buildAskExchanges(messages []ask.StoredMessage, fromSlack bool, timings map
 			case schema.ContentBlockTypeReasoning:
 				if block.Reasoning != nil && strings.TrimSpace(block.Reasoning.Text) != "" {
 					exchange.Steps = append(exchange.Steps, askStepView{
-						Anchor: anchor, Kind: "reasoning", Asked: truncateRunes(plainAskText(block.Reasoning.Text), 120),
+						Anchor: anchor, Kind: "reasoning", Asked: plainAskPreview(block.Reasoning.Text, 120),
 						Text: renderAskMarkdown(block.Reasoning.Text, false),
 					})
 				}

@@ -77,7 +77,7 @@ func (f *reportForm) fail(field, message string) {
 }
 
 func (s *Server) renderReportForm(w http.ResponseWriter, r *http.Request, saved *reportView, form reportForm, problem string, status int) {
-	csrfToken, err := issueCSRFToken(w, r)
+	csrfToken, err := s.issueCSRFToken(w, r)
 	if err != nil {
 		s.reportPageError(w, "CSRF token", err)
 		return

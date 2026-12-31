@@ -435,3 +435,54 @@ func TestPostgresOptionsValidation(t *testing.T) {
 		})
 	}
 }
+
+func TestMonitorLockDoesNotDropWhenAcquireWasNearCheckTimeout(t *testing.T) {
+	url := testURL(t)
+	pool := newPool(t, url)
+	ctx := context.Background()
+
+	opts, err := PostgresOptions{
+		Name:           "h1-acquire-near-timeout",
+		Identity:       "node-a",
+		RetryPeriod:    10 * time.Millisecond,
+		CheckInterval:  60 * time.Millisecond,
+		CheckTimeout:   50 * time.Millisecond,
+		TakeoverDelay:  250 * time.Millisecond,
+		SessionTimeout: 1 * time.Second,
+	}.withDefaults()
+	if err != nil {
+		t.Fatal(err)
+	}
+	conn, err := openLockConn(ctx, pool, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	key := advisoryKey(opts.Name)
+	pid, _, err := acquireLock(ctx, testLogger(t), conn, opts, key)
+	if err != nil {
+		closeLockConn(conn)
+		t.Fatal(err)
+	}
+
+	// Simulate acquireLock having taken 49ms of its 50ms CheckTimeout so
+	// heldSince is already 49ms in the past when monitorLock starts.
+	heldSince := time.Now().Add(-49 * time.Millisecond)
+	leaderCtx, cancelLeader := context.WithCancelCause(ctx)
+	defer cancelLeader(nil)
+	release := make(chan struct{})
+	done := make(chan error, 1)
+	go func() {
+		done <- monitorLock(ctx, conn, opts, key, pid, heldSince, cancelLeader, release)
+	}()
+
+	// Hold leadership cleanly across 3 check intervals without spurious loss.
+	select {
+	case <-leaderCtx.Done():
+		t.Fatalf("monitorLock spuriously cancelled freshly acquired leadership: %v", context.Cause(leaderCtx))
+	case <-time.After(180 * time.Millisecond):
+	}
+	close(release)
+	if err := <-done; err != nil {
+		t.Fatalf("monitorLock returned error on clean release: %v", err)
+	}
+}

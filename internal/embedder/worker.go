@@ -11,6 +11,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/prometheus/client_golang/prometheus"
 
+	"github.com/bluesky-social/diderot/internal/events"
 	"github.com/bluesky-social/diderot/internal/qdrantstore"
 )
 
@@ -248,7 +249,7 @@ func (w *Worker) fetch(ctx context.Context, ch chan<- chunkBatch, inFlight *inFl
 			  (SELECT count(*) FROM event_chunks
 			    WHERE embedded_at IS NULL AND failure_count < 5),
 			  (SELECT count(*) FROM event_chunks
-			    WHERE failure_count >= 5)
+			    WHERE embedded_at IS NULL AND failure_count >= 5)
 		`).Scan(&pending, &stranded)
 		w.metrics.queuePending.Set(float64(pending))
 		w.metrics.queueStranded.Set(float64(stranded))
@@ -501,7 +502,7 @@ func (w *Worker) retryIndividually(ctx context.Context, rows []chunkRow) error {
 // incrementing, leaving the poison chunk stuck in the embedder queue
 // indefinitely.
 func (w *Worker) bumpFailure(ctx context.Context, chunkID int64, cause error) error {
-	msg := truncateRunes(cause.Error(), 512)
+	msg := truncateRunes(events.SanitizeText(cause.Error()), 512)
 	_, err := w.Pool.Exec(ctx, `
 		UPDATE event_chunks
 		   SET failure_count  = failure_count + 1,

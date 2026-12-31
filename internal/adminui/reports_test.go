@@ -280,7 +280,7 @@ func TestReportsNeedSlack(t *testing.T) {
 	}
 
 	// The page offers no form, and one posted anyway creates nothing.
-	csrfToken, err := issueCSRFToken(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "https://diderot.test/admin/reports", nil))
+	csrfToken, err := server.issueCSRFToken(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "https://diderot.test/admin/reports", nil))
 	require.NoError(t, err)
 	refused := reportBrowserRequest(t, mux, http.MethodPost, "/admin/reports", reportTestForm(csrfToken, nil), csrfToken)
 	require.Equal(t, http.StatusSeeOther, refused.Code, refused.Body.String())

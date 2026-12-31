@@ -204,10 +204,15 @@ func detailsSideWrite(d MessageDetails, occurredAt any) events.SideWrite {
 // Returns a hard error for parse / upsert (the latter now including a
 // folded-in details failure). The image-reconcile error is carried in
 // the result's ImageErr for the caller to interpret per its posture.
+type parseMessageError struct{ err error }
+
+func (e parseMessageError) Error() string { return "parse: " + e.err.Error() }
+func (e parseMessageError) Unwrap() error { return e.err }
+
 func ingestRawMessage(ctx context.Context, deps ingestDeps, raw []byte) (ingestResult, error) {
 	res, err := ParseMessage(ctx, raw, deps.workspaceHost, deps.dir)
 	if err != nil {
-		return ingestResult{}, fmt.Errorf("parse: %w", err)
+		return ingestResult{}, parseMessageError{err: err}
 	}
 	if res.Delete {
 		deleted, err := deps.sink.Delete(ctx, res.Source, res.ExternalID)

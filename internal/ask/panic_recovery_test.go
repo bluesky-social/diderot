@@ -50,7 +50,7 @@ func (panicAskRunner) ExecuteTurn(context.Context, TurnRequest) (TurnResult, err
 	panic("ask turn panicked: simulated bug deep in the turn pipeline")
 }
 
-func (panicAskRunner) Hold() (func(), bool) { return func() {}, true }
+func (p panicAskRunner) Hold() (CorpusAskRunner, func(), bool) { return p, func() {}, true }
 
 // TestMCPAskTaskPanicEndsAsFailedTaskNotProcessCrash: a turn panicking
 // inside the MCP ask task's background goroutine must not crash the

@@ -28,9 +28,10 @@ migration step, and no migration is ever undone:
 
 - Back up the database before a release that has a migration, if you may
   want to go back ([Backup and restore](production.md#backup-and-restore)).
-- An older release starts against a newer schema without complaint, and
-  whether it then works is not guaranteed. The same holds during a rolling
-  update, while old replicas run against the migrated schema.
+- Older releases do not check for newer schema versions at startup and may
+  fail unpredictably against a migrated database. Back up before upgrading,
+  then stop all old replicas before starting the new release (for example,
+  use Kubernetes `Recreate` rather than `RollingUpdate`).
 
 ## Settings that moved or were removed
 
@@ -41,17 +42,17 @@ and the other server commands) refuses to start while a removed variable is
 set, and names each one and where its setting is now. A half-finished move
 therefore fails at startup instead of running without the setting.
 
-Before you deploy, take the variables the release notes list out of the
-deployment, in the same change. If the setting moved to a page, note its
-value first and enter it there after the upgrade; until you do, the built-in
-default applies. [Removed](configuration.md#removed) lists the variables the
-server refuses.
+Remove any variables listed as removed in the release notes in the same
+deployment change that upgrades the image. If the setting moved to a page,
+note its value first and enter it there after the upgrade; until you do, the
+built-in default applies. [Removed](configuration.md#removed) lists the
+variables the server refuses.
 
 ## Prompts
 
 An install's prompts are never replaced by an upgrade. When a release ships
 changed prompt text, the Prompts page says how many prompts differ from it,
-and **Shipped text** takes the ones you choose into the draft
+and the **Shipped text** tab lets you copy selected updates into the draft
 ([Prompts](prompts.md#the-example)).
 
 ## The Slack app

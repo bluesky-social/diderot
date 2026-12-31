@@ -295,7 +295,7 @@ func (s *Server) handleNewConnection(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) renderNewConnection(w http.ResponseWriter, r *http.Request, data newConnectionData, code int) {
-	token, err := issueCSRFToken(w, r)
+	token, err := s.issueCSRFToken(w, r)
 	if err != nil {
 		http.Error(w, "CSRF token failed", http.StatusInternalServerError)
 		return
@@ -377,7 +377,7 @@ func (s *Server) handleConnection(w http.ResponseWriter, r *http.Request) {
 
 // renderConnection fills in the page around data's form and renders it.
 func (s *Server) renderConnection(w http.ResponseWriter, r *http.Request, data connectionData, code int) {
-	token, err := issueCSRFToken(w, r)
+	token, err := s.issueCSRFToken(w, r)
 	if err != nil {
 		http.Error(w, "CSRF token failed", http.StatusInternalServerError)
 		return

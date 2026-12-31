@@ -473,7 +473,7 @@ func (s *Server) handleConnector(w http.ResponseWriter, r *http.Request) {
 // renderConnector renders data, which sets View, Fields, Report, Draft, and
 // the notice or error; it fills in the rest.
 func (s *Server) renderConnector(w http.ResponseWriter, r *http.Request, data connectorData, code int) {
-	token, err := issueCSRFToken(w, r)
+	token, err := s.issueCSRFToken(w, r)
 	if err != nil {
 		http.Error(w, "CSRF token failed", http.StatusInternalServerError)
 		return

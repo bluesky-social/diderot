@@ -278,9 +278,13 @@ func (c *Client) doOnce(ctx context.Context, auth, query string, variables map[s
 		return nil, ci, resp.StatusCode, nil
 	}
 
-	body, err := io.ReadAll(resp.Body)
+	const maxLinearResponseBytes = 32 << 20
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxLinearResponseBytes+1))
 	if err != nil {
 		return nil, ci, resp.StatusCode, fmt.Errorf("linear: read body: %w", err)
+	}
+	if len(body) > maxLinearResponseBytes {
+		return nil, ci, resp.StatusCode, fmt.Errorf("linear: response exceeds %d-byte limit", maxLinearResponseBytes)
 	}
 
 	var gr graphqlResponse

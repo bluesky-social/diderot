@@ -33,9 +33,11 @@ type leaderTerm struct {
 	// models are the models the roles use this term: Slack's thread
 	// summaries use one.
 	models *inferenceModels
-	// ask is the replica's Ask, nil when Ask is off: Slack routes mentions
-	// and DMs to it.
+	// ask is the replica's Ask, nil when Ask is off: Slack and Discord route
+	// mentions and DMs to it.
 	ask *termAsk
+	// askGate reports whether non-admin Ask is allowed (false during setup).
+	askGate *settings.Store
 	// ingest is the session ingest the feed drives.
 	ingest *sessionIngest
 }
@@ -111,7 +113,7 @@ func runLeaderTerm(ctx context.Context, w leaderWork, models *inferenceModels) {
 	addVectorWork(sup, w, models, logger)
 	images := addCaptionWorker(sup, cfg, models, w.pool, w.mirror, w.registries.Sources, logger)
 	ingest := addPushIngest(sup, cfg, models, w.pool, w.readers.sink, w.prompts, w.summaries, summaryThresholds(w.settings), pushStore, pushErr, logger)
-	w.term.Set(leaderTerm{models: models, ask: asked, ingest: ingest})
+	w.term.Set(leaderTerm{models: models, ask: asked, askGate: w.settings, ingest: ingest})
 	defer w.term.Clear()
 
 	// Scheduled reports run with Ask on every term and wait in the queue
@@ -156,15 +158,81 @@ func addVectorWork(sup *worker.Supervisor, w leaderWork, models *inferenceModels
 		if store == nil {
 			return nil
 		}
+		var scopeStore scopesync.Store = store
+		if filling && models.embed.ID != "" && models.embedding.Collection != "" && models.embedding.Collection != embedding.Collection {
+			serving := openTermVectors(ctx, w, models.embedding, false, logger)
+			if serving == nil {
+				return nil
+			}
+			scopeStore = dualScopeStore{primary: store, serving: serving, logger: logger}
+		}
 		inner := worker.NewSupervisor(logger, prometheus.DefaultRegisterer)
 		addEmbedderWorker(inner, w.cfg, model, embedding, w.pool, store, logger)
-		addScopeSync(inner, w.pool, store, w.slack, logger)
+		addScopeSync(inner, w.pool, scopeStore, w.slack, logger)
 		if filling {
 			inner.AddRunner(finishFilling(w.settings, w.pool, embedding, logger))
 		}
 		inner.Run(ctx)
 		return nil
 	})
+}
+
+// dualScopeStore mirrors deletes and scope/recency patches to the live
+// serving collection while a new embedding collection is filling, so deleted
+// points and newly widened scopes stay current on the serving collection until
+// the swap completes.
+type dualScopeStore struct {
+	primary *qdrantstore.Store
+	serving *qdrantstore.Store
+	logger  *slog.Logger
+}
+
+func (d dualScopeStore) SetScope(ctx context.Context, ids []uint64, scope string) error {
+	if err := d.primary.SetScope(ctx, ids, scope); err != nil {
+		return err
+	}
+	if err := d.serving.SetScope(ctx, ids, scope); err != nil {
+		if !qdrantstore.IsNotFound(err) {
+			return err
+		}
+		// New chunks embedded only into primary do not exist in serving;
+		// patch the points serving does hold individually.
+		for _, id := range ids {
+			if perr := d.serving.SetScope(ctx, []uint64{id}, scope); perr != nil && !qdrantstore.IsNotFound(perr) {
+				return perr
+			}
+		}
+	}
+	return nil
+}
+
+func (d dualScopeStore) SetOccurredAtBatch(ctx context.Context, batches []qdrantstore.OccurredAtBatch) error {
+	if err := d.primary.SetOccurredAtBatch(ctx, batches); err != nil {
+		return err
+	}
+	if err := d.serving.SetOccurredAtBatch(ctx, batches); err != nil {
+		if !qdrantstore.IsNotFound(err) {
+			return err
+		}
+		for _, b := range batches {
+			for _, id := range b.IDs {
+				if perr := d.serving.SetOccurredAt(ctx, []uint64{id}, b.OccurredAt); perr != nil && !qdrantstore.IsNotFound(perr) {
+					return perr
+				}
+			}
+		}
+	}
+	return nil
+}
+
+func (d dualScopeStore) DeleteIDs(ctx context.Context, ids []uint64) error {
+	servingErr := d.serving.DeleteIDs(ctx, ids)
+	primaryErr := d.primary.DeleteIDs(ctx, ids)
+	return errors.Join(servingErr, primaryErr)
+}
+
+func (d dualScopeStore) ScrollScopes(ctx context.Context, pageSize uint32, visit func(ids []uint64, scopes []string) error) error {
+	return d.primary.ScrollScopes(ctx, pageSize, visit)
 }
 
 // openTermVectors opens the collection the term's embedder writes to and,
@@ -344,7 +412,7 @@ func automationRunners(automations automation.Registry, connectorMetrics *settin
 // changes nothing makes no Qdrant call. The payload patches it queues, and
 // the deletes chunk deletion queues, drain apart from it in bounded
 // one-minute passes.
-func addScopeSync(sup *worker.Supervisor, pool *pgxpool.Pool, qdrant *qdrantstore.Store, slack *settings.Live[slackcx.Delivery], logger *slog.Logger) {
+func addScopeSync(sup *worker.Supervisor, pool *pgxpool.Pool, qdrant scopesync.Store, slack *settings.Live[slackcx.Delivery], logger *slog.Logger) {
 	scopeService := &scopesync.Service{
 		Pool:            pool,
 		Store:           qdrant,

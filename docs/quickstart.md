@@ -1,9 +1,9 @@
 # Quickstart
 
 Run Diderot on one machine with Docker Compose, point it at your Linear,
-Notion, Slack, or a folder of Markdown files, and ask questions about what it
-ingests. The stack is self-contained: the only outside service it needs is
-one model provider, which you add in the admin UI.
+Notion, Slack, Discord, Zendesk, or a folder of Markdown files, and ask
+questions about what it ingests. The stack is self-contained: the only outside
+service it needs is one model provider, which you add in the admin UI.
 
 | Service | What it is | Exposed |
 |---|---|---|
@@ -42,17 +42,18 @@ settings).
    ```sh
    git clone https://github.com/bluesky-social/diderot.git
    cd diderot
-   docker compose -f compose.quickstart.yaml up -d --wait
+   cp .env.quickstart.example .env
+   docker compose up -d --wait
    ```
 
-   The first run builds the server image and downloads the local embedding
-   model (about 1.3 GB), which takes a few minutes. It also generates an API
-   token and the keys that seal browser sessions and encrypt the keys you
-   paste in the admin UI, and keeps them in the stack's `keys` volume.
-   `--wait` returns when every service is healthy; nothing about models is
-   needed yet. To use plain `docker compose` commands in this directory,
-   `cp .env.quickstart.example .env`, which names the quickstart's compose
-   file and holds its optional settings.
+   `.env` sets `COMPOSE_FILE=compose.quickstart.yaml` (so plain `docker
+   compose` commands target the quickstart stack instead of the development
+   `compose.yaml`) and holds optional overrides. The first run builds the
+   server image and downloads the local embedding model (about 1.3 GB), which
+   takes a few minutes. It also generates an API token and the keys that seal
+   browser sessions and encrypt the keys you paste in the admin UI, and keeps
+   them in the stack's `keys` volume. `--wait` returns when every service is
+   healthy; nothing about models is needed yet.
 
 2. Open <http://localhost:9091/admin> and sign in as `admin` / `admin`. It
    opens on the setup checklist ([Setup](setup.md)).
@@ -76,7 +77,8 @@ settings).
    docker compose -f compose.quickstart.yaml run --rm init cat /keys/api-token
    ```
 
-   Until you go live, only administrators can use Ask. The API token is an
+   Until you go live, `/v1/ask` and MCP `ask` are limited to administrators
+   (and Slack and Discord reply with a setup notice). The API token is an
    administrator, so the next step works during setup too.
 
 4. Ask. Sources sync in the background once they are on, and each item is
@@ -127,10 +129,11 @@ settings).
 
    - `retrieve`: semantic search over everything indexed; a Slack permalink
      or another exact handle in the question is read exactly.
-   - `list`: every event matching a filter, newest first, and the way to
-     read a Slack channel's history over a time range.
-   - `expand`: the full thread, page, issue, or session around one result,
-     with its attachments listed.
+   - `list`: matching events, newest first; follow `next_cursor` to read a
+     Slack or Discord channel's history over a time range.
+   - `expand`: fuller context and attachment listings for a result (Discord
+     threads return up to 200 messages, session hits return their record
+     range, and all responses are capped at 64 KiB; check `truncated`).
    - `attachment`: one of those attachments, as an image or as a document's
      extracted text.
    - `ask`: a full Diderot answer, as in step 4; pass its `session_id` back
@@ -246,12 +249,16 @@ quickstart leaves both off, so attachments are not indexed.
 
 ### Agent sessions
 
-With session push on and a summary model chosen (both below),
-`diderot setup` offers to ship the sessions your own coding agents keep on
-your machine, from a background service
-([Ship your sessions](cli.md#ship-your-sessions)). On a terminal it asks.
-The command in step 5 reads the token from a pipe, where nothing is asked,
-so say yes with `--sessions`:
+With session push enabled and your account authorized, `diderot setup` can
+install a background service to upload your coding-agent transcripts
+([Ship your sessions](cli.md#ship-your-sessions)). It prompts on a terminal,
+but never prompts when the token is piped via stdin as in step 5. Passing
+`--sessions` uploads unredacted transcripts from all discovered session
+directories without confirmation. Indexed sessions default to `internal`
+(searchable by other signed-in users and trusted Discord servers unless set to
+**Only me** on `/sessions`). To exclude specific directories, skip `--sessions`
+and use `diderot sessions install --exclude <directory>` instead. Summary
+models are required for indexing, not uploading. To opt in:
 
 ```sh
 printf %s "$DIDEROT_TOKEN" | diderot setup http://localhost:9091 \
@@ -346,10 +353,14 @@ no titles, and Slack's *Summarize thread* shortcuts reply that they are not
 configured.
 
 **The local embedder.** The `embedder` service computes embeddings on this
-machine, so indexing sends no corpus text to a provider. Add it as a
-provider of kind **OpenAI-compatible**, base URL `http://embedder/v1`, any
-key, offering `mixedbread-ai/mxbai-embed-large-v1` under **Models offered**
-(it has no model list); this link fills the form in:
+machine. This keeps embedding inputs local, though indexing agent sessions
+still sends transcripts to the configured summary models (and image captions /
+PDF extraction send attachments to their models if enabled; see
+[What leaves the machine](#what-leaves-the-machine)). Add it as a
+provider of kind **OpenAI-compatible**, base URL `http://embedder/v1`, tick
+**It takes no API key** (or enter any placeholder key), and offer
+`mixedbread-ai/mxbai-embed-large-v1` under **Models offered** (it has no model
+list); this link fills the form in:
 <http://localhost:9091/admin/settings/providers/new?kind=openai&name=local&base_url=http://embedder/v1&models=mixedbread-ai/mxbai-embed-large-v1>.
 Then choose that model under **Embeddings**.
 

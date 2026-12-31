@@ -46,7 +46,7 @@ func newAdminBrowser(t *testing.T, cfg Config) *adminBrowser {
 	require.NoError(t, err)
 	mux := http.NewServeMux()
 	require.NoError(t, server.Mount(mux))
-	csrf, err := issueCSRFToken(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "https://diderot.test/admin/", nil))
+	csrf, err := server.issueCSRFToken(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "https://diderot.test/admin/", nil))
 	require.NoError(t, err)
 	return &adminBrowser{t: t, mux: mux, csrf: csrf}
 }

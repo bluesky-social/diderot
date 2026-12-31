@@ -15,6 +15,8 @@ import (
 	"github.com/cloudwego/eino/compose"
 	"github.com/cloudwego/eino/schema"
 	"github.com/google/uuid"
+
+	"github.com/bluesky-social/diderot/internal/events"
 )
 
 const telemetryErrorLimit = 4096
@@ -326,7 +328,7 @@ func boundedTelemetryError(err error) string {
 	if err == nil {
 		return ""
 	}
-	value := strings.TrimSpace(err.Error())
+	value := strings.TrimSpace(events.SanitizeText(err.Error()))
 	if len(value) > telemetryErrorLimit {
 		value = value[:telemetryErrorLimit]
 		for !utf8.ValidString(value) {

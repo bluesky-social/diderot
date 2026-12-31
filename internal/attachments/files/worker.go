@@ -435,17 +435,19 @@ func (w *Worker) claimUncaptioned(ctx context.Context) (*claimRow, error) {
 	}
 	var r claimRow
 	var storage *string
-	err := w.Pool.QueryRow(ctx, `
+	// Interpolate events.MaxFailures as a SQL literal so pgx generic plans
+	// match the partial index predicate (WHERE captioned_at IS NULL AND failure_count < 5).
+	query := fmt.Sprintf(`
 		UPDATE event_images
 		   SET claimed_at = now()
 		 WHERE id = (
 		   SELECT ei.id
 		     FROM event_images ei
 		    WHERE ei.captioned_at IS NULL
-		      AND ei.failure_count < $1
+		      AND ei.failure_count < %d
 		      AND EXISTS (SELECT 1 FROM events e WHERE e.id = ei.event_id AND NOT e.deleted
-			                     AND (ei.storage_key IS NOT NULL OR e.source = ANY($3::text[])))
-		      AND (ei.claimed_at IS NULL OR ei.claimed_at < now() - make_interval(secs => $2))
+			                     AND (ei.storage_key IS NOT NULL OR e.source = ANY($2::text[])))
+		      AND (ei.claimed_at IS NULL OR ei.claimed_at < now() - make_interval(secs => $1))
 		      AND `+SlackChannelNotBlocked("ei.event_id")+`
 		    ORDER BY ei.occurred_at DESC, ei.id
 		    LIMIT 1
@@ -454,7 +456,8 @@ func (w *Worker) claimUncaptioned(ctx context.Context) (*claimRow, error) {
 		RETURNING id, event_id,
 		          (SELECT source FROM events WHERE id = event_images.event_id),
 		          source_image_id, media_type, storage_key, claimed_at
-	`, events.MaxFailures, staleClaimAge.Seconds(), sources).Scan(
+	`, events.MaxFailures)
+	err := w.Pool.QueryRow(ctx, query, staleClaimAge.Seconds(), sources).Scan(
 		&r.imageID, &r.eventID, &r.source,
 		&r.sourceImageID, &r.mediaType, &storage, &r.claimedAt)
 	if err != nil {
@@ -740,6 +743,7 @@ func (w *Worker) commitCaption(
 
 	// Step 2: allocate chunk_idx + INSERT. The COALESCE handles
 	// the first-image case where MAX returns NULL.
+	flatContent = events.SanitizeText(flatContent)
 	var chunkID int64
 	err = tx.QueryRow(ctx, `
 		INSERT INTO event_chunks
@@ -913,13 +917,13 @@ func (w *Worker) updateGauges(ctx context.Context) {
 		return
 	}
 	var pending, stranded int64
-	_ = w.Pool.QueryRow(ctx, `
+	_ = w.Pool.QueryRow(ctx, fmt.Sprintf(`
 		SELECT
 		  (SELECT count(*) FROM event_images
-		    WHERE captioned_at IS NULL AND failure_count < $1),
+		    WHERE captioned_at IS NULL AND failure_count < %d),
 		  (SELECT count(*) FROM event_images
-		    WHERE captioned_at IS NULL AND failure_count >= $1)
-	`, events.MaxFailures).Scan(&pending, &stranded)
+		    WHERE captioned_at IS NULL AND failure_count >= %d)
+	`, events.MaxFailures, events.MaxFailures)).Scan(&pending, &stranded)
 	w.metrics.captionPending.Set(float64(pending))
 	w.metrics.captionStranded.Set(float64(stranded))
 }

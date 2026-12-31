@@ -237,6 +237,52 @@ func (f failureStore) load(ctx context.Context, gaveUp bool, kinds ...string) (i
 	return items, truncated, nil
 }
 
+// countRetryableGaveUp counts gave-up items whose recorded last_failure
+// classifies as retryable without fetching event bodies or channel names.
+func (f failureStore) countRetryableGaveUp(ctx context.Context) (int64, error) {
+	maxFail := strconv.Itoa(events.MaxFailures)
+	rows, err := f.pool.Query(ctx, `
+		SELECT last_failure, count(*)
+		  FROM (
+		    SELECT w.last_failure
+		      FROM event_chunks w JOIN events e ON e.id = w.event_id
+		     WHERE w.embedded_at IS NULL AND w.last_failure IS NOT NULL AND NOT e.deleted AND w.failure_count >= `+maxFail+`
+		    UNION ALL
+		    SELECT w.last_failure
+		      FROM event_images w JOIN events e ON e.id = w.event_id
+		     WHERE w.captioned_at IS NULL AND w.last_failure IS NOT NULL AND NOT e.deleted AND w.failure_count >= `+maxFail+`
+		    UNION ALL
+		    SELECT w.last_failure
+		      FROM event_documents w JOIN events e ON e.id = w.event_id
+		     WHERE w.extracted_at IS NULL AND w.rejected_reason IS NULL AND w.last_failure IS NOT NULL AND NOT e.deleted AND w.failure_count >= `+maxFail+`
+		    UNION ALL
+		    SELECT index_last_error AS last_failure
+		      FROM session_ingest_candidates
+		     WHERE `+sessioningest.CandidatePendingSQL+` AND `+sessioningest.CandidateFailingSQL+` AND `+sessioningest.CandidateParkedSQL+`
+		  ) failed
+		 GROUP BY last_failure
+	`)
+	if err != nil {
+		return 0, fmt.Errorf("retryable failures: %w", err)
+	}
+	defer rows.Close()
+	var total int64
+	for rows.Next() {
+		var raw string
+		var n int64
+		if err := rows.Scan(&raw, &n); err != nil {
+			return 0, fmt.Errorf("retryable failures scan: %w", err)
+		}
+		if classifyFailure(raw).Retryable {
+			total += n
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return 0, fmt.Errorf("retryable failures rows: %w", err)
+	}
+	return total, nil
+}
+
 // failureLabel names a failing item: a document by its file name, anything
 // else by its event's title or opening words.
 func failureLabel(kind, part, filename, title, excerpt string) string {
@@ -460,7 +506,7 @@ func (s *Server) handleFailures(w http.ResponseWriter, r *http.Request) {
 	page, _ := strconv.Atoi(query.Get("page"))
 	data.Items, data.Pages = pageOfFailures(items, page, query)
 
-	token, err := issueCSRFToken(w, r)
+	token, err := s.issueCSRFToken(w, r)
 	if err != nil {
 		s.logger.Error("admin failures CSRF token failed", "err", err)
 		http.Error(w, "CSRF token failed", http.StatusInternalServerError)

@@ -129,7 +129,7 @@ func TestScopeLookupUsesPrefixIndexWithGenericPlan(test *testing.T) {
 		if plan.NodeType == "Seq Scan" && plan.RelationName == "events" {
 			test.Errorf("scope lookup scans events: %s", planJSON)
 		}
-		if plan.IndexName == "idx_events_agent_session_external_id_prefix" && strings.Contains(plan.IndexCond, "^@") {
+		if plan.IndexName == "idx_events_external_id_prefix" && strings.Contains(plan.IndexCond, "^@") {
 			prefixIndexUsed = true
 		}
 		for _, child := range plan.Plans {

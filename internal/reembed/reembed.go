@@ -225,6 +225,9 @@ func (d *Driver) runSource(ctx context.Context, src string, rb SourceRebuilder, 
 			batch = append(batch, r)
 		}
 		rows.Close()
+		if err := rows.Err(); err != nil {
+			return fmt.Errorf("rows: %w", err)
+		}
 		if len(batch) == 0 {
 			return nil
 		}

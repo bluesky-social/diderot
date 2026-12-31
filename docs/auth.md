@@ -49,9 +49,10 @@ verified.
   verified email and membership in `DIDEROT_SELF_SERVICE_GROUPS`, which has
   no default. Request input can never select another owner.
 
-**During setup** a fresh install admits only administrators to Ask
-(`/v1/ask` and the `/mcp` `ask` tool), and Slack Ask answers everyone with a
-setup notice, until an administrator goes live. See [Setup](setup.md).
+**During setup** a fresh install admits only administrators to Ask on
+`/v1/ask` and the `/mcp` `ask` tool, pauses scheduled reports and PagerDuty
+investigations, and makes Slack and Discord Ask answer everyone with a setup
+notice until an administrator goes live. See [Setup](setup.md).
 
 ### Retrieval scopes
 
@@ -73,8 +74,9 @@ The allowed set depends on where the question is asked:
 - **API and MCP:** the caller's own set. Private channels come from the
   caller's Slack memberships that the bot can also see, looked up by email
   and cached for five minutes, so removing someone from a channel takes
-  effect within that window. A failed lookup falls back to `public` and
-  `internal`.
+  effect within that window. A failed private-channel lookup omits private
+  Slack channels; the caller still retains `public`, `internal`, public Slack
+  channels, and their own `owner:<email>` and policy scopes.
 - **A Slack channel:** everyone in the channel reads the answer, so the set
   depends on the channel, never on who asked: `public`, `internal`, public
   channels, and that channel's own history. A policy restriction can narrow
@@ -84,7 +86,7 @@ The allowed set depends on where the question is asked:
 - **Discord:** what the answer's audience can read in Discord, from the
   server's roles and channel permissions read at each turn: `public` and
   Discord channel scopes, plus `internal` in a server an administrator
-  marked trusted (its members are the organisation's own people), never a
+  marked trusted (its members are the organization's own people), never a
   policy scope ([Ask in Discord](discord.md#who-an-answer-may-read),
   [trusted servers](discord.md#trusted-servers)).
 
@@ -279,12 +281,12 @@ For development on plain HTTP, use a literal loopback IP as the public URL
 
 `DIDEROT_BROWSER_SESSION_KEYS` turns on the browser's own sign-in in every
 auth mode except `none`, where it must be unset. It needs no identity
-provider. The sign-in page (`/auth/login`, where an unauthenticated page load
-is sent) offers each method that is available now; with the OIDC sign-in
-and no local method available, it goes straight to the identity provider.
-Every method sets the same session cookie, with the same lifetimes and key
-rotation, as the OIDC sign-in. The sign-in forms check the request's origin
-and a double-submit token, so another site cannot sign a browser in.
+provider. Unauthenticated browser requests redirect to `/auth/login`, which
+offers all enabled sign-in methods; if OIDC is the only enabled method,
+`/auth/login` redirects directly to the identity provider. Every method sets
+the same session cookie, with the same lifetimes and key rotation, as the
+OIDC sign-in. The sign-in forms check the request's origin and a double-submit
+token, so another site cannot sign a browser in.
 
 Without session keys there is no local sign-in, and a 401 from the browser
 UI says to set them.
@@ -303,9 +305,9 @@ operator can reach `/admin` before any identity provider or token is set up
 - is checked against the database on every request its session makes, so
   turning it off ends its open sessions at once on every replica.
 
-Turning it off is a setup step, from a session that is not the bootstrap
-admin, and permanent from the UI. `diderot reset-admin`, run on the
-server with its database access, turns it back on.
+Disabling the bootstrap admin is a required setup step. You must disable it
+from a non-bootstrap admin session, and it cannot be re-enabled from the UI.
+`diderot reset-admin`, run on the server with database access, re-enables it.
 
 #### Static tokens
 
@@ -359,12 +361,14 @@ of two ways it authenticates:
   For `diderot setup` and MCP clients to sign people in through the gateway
   on their own, the gateway answers an unauthenticated request with `401`
   and MCP authorization metadata (RFC 9728 protected resource metadata
-  naming the authorization server). Clients register by dynamic client
-  registration at that server; if it has none, the gateway can serve its own
-  authorization server metadata at the MCP URL with a registration endpoint
-  that answers with a public client registered at the identity provider, or
-  people pass that client's ID to `diderot setup --client-id`. A public
-  client shared this way must accept the loopback redirects
+  naming the authorization server). Clients obtain an OAuth client ID in one
+  of three ways:
+  - Dynamic client registration at the authorization server.
+  - A gateway-hosted authorization server metadata & registration endpoint at
+    the MCP URL that returns a static public client registered at the IdP.
+  - Passing that public client's ID directly via `diderot setup --client-id`.
+
+  A public client shared this way must accept the loopback redirects
   `http://127.0.0.1:<any port>/callback` and `http://localhost:<any port>/callback`
   ([The `diderot` command](cli.md#what-setup-cannot-do)).
 

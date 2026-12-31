@@ -439,16 +439,42 @@ func (a *replicaAsk) startTurn() (b *askBuild, done func(), ok bool) {
 }
 
 // Hold admits an MCP ask task, which stop waits for until the task calls
-// release, once its result is recorded. ok is false while the replica has no
-// build with a service, and once it has closed.
-func (a *replicaAsk) Hold() (release func(), ok bool) {
+// release, once its result is recorded. It returns a held runner whose
+// ExecuteTurn uses this already-admitted hold so a SIGTERM between Hold and
+// ExecuteTurn does not reject the admitted task with ask.ErrUnavailable.
+func (a *replicaAsk) Hold() (runner ask.CorpusAskRunner, release func(), ok bool) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if a.closed || a.current == nil || a.current.service == nil {
-		return nil, false
+		return nil, nil, false
 	}
 	a.turns.Add(1)
-	return sync.OnceFunc(a.turns.Done), true
+	return &heldReplicaAsk{replicaAsk: a}, sync.OnceFunc(a.turns.Done), true
+}
+
+// heldReplicaAsk is a CorpusAskRunner backed by an already-acquired Hold on
+// replicaAsk. Because a.turns is already incremented until release(), stop()
+// cannot retire a.current until the task completes or a.turnsCtx is cancelled.
+type heldReplicaAsk struct {
+	*replicaAsk
+}
+
+func (h *heldReplicaAsk) ExecuteTurn(ctx context.Context, req ask.TurnRequest) (ask.TurnResult, error) {
+	a := h.replicaAsk
+	a.mu.Lock()
+	b := a.current
+	if b == nil || b.service == nil || a.turnsCtx.Err() != nil {
+		a.mu.Unlock()
+		return ask.TurnResult{}, ask.ErrUnavailable
+	}
+	b.uses.Add(1)
+	a.mu.Unlock()
+	defer b.uses.Done()
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	stopCancelling := context.AfterFunc(a.turnsCtx, cancel)
+	defer stopCancelling()
+	return b.service.ExecuteTurn(ctx, req)
 }
 
 // close starts the replica's shutdown: once it returns, no turn of its own

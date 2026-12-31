@@ -73,7 +73,7 @@ type CorpusAskRunner interface {
 	// turns, as when its replica is shutting down; otherwise the runner,
 	// before it stops, waits for the task to call release once its result
 	// is recorded.
-	Hold() (release func(), ok bool)
+	Hold() (runner CorpusAskRunner, release func(), ok bool)
 }
 
 // AskInvocationNotifier is the best-effort side channel used to report

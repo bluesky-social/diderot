@@ -233,17 +233,19 @@ func (w *Worker) claimPending(ctx context.Context, formats []string) (*claimRow,
 	}
 	var r claimRow
 	var storage, docFormat, channelID *string
-	err := w.Pool.QueryRow(ctx, `
+	// Interpolate events.MaxFailures as a SQL literal so pgx generic plans
+	// match the partial index predicate (WHERE extracted_at IS NULL AND failure_count < 5).
+	query := fmt.Sprintf(`
 		UPDATE event_documents
 		   SET claimed_at = now()
 		 WHERE id = (
 		   SELECT ed.id
 		     FROM event_documents ed
 		    WHERE ed.extracted_at IS NULL
-		      AND ed.failure_count < $1
-		      AND EXISTS (SELECT 1 FROM events e WHERE e.id = ed.event_id AND e.source = ANY($4::text[]) AND NOT e.deleted)
-		      AND (ed.claimed_at IS NULL OR ed.claimed_at < now() - make_interval(secs => $2))
-		      AND ($3::text[] IS NULL OR ed.doc_format = ANY($3::text[]))
+		      AND ed.failure_count < %d
+		      AND EXISTS (SELECT 1 FROM events e WHERE e.id = ed.event_id AND e.source = ANY($3::text[]) AND NOT e.deleted)
+		      AND (ed.claimed_at IS NULL OR ed.claimed_at < now() - make_interval(secs => $1))
+		      AND ($2::text[] IS NULL OR ed.doc_format = ANY($2::text[]))
 		      AND `+files.SlackChannelNotBlocked("ed.event_id")+`
 		    ORDER BY ed.occurred_at DESC, ed.id
 		    LIMIT 1
@@ -254,7 +256,8 @@ func (w *Worker) claimPending(ctx context.Context, formats []string) (*claimRow,
 		          source_file_id, filename, media_type, doc_format, storage_key,
 		          (SELECT channel_id FROM slack_message_details
 		            WHERE event_id = event_documents.event_id)
-	`, events.MaxFailures, staleClaimAge.Seconds(), nullIfNoFormats(formats), sources).Scan(
+	`, events.MaxFailures)
+	err := w.Pool.QueryRow(ctx, query, staleClaimAge.Seconds(), nullIfNoFormats(formats), sources).Scan(
 		&r.documentID, &r.eventID, &r.source,
 		&r.sourceFileID, &r.filename, &r.mediaType, &docFormat, &storage, &channelID)
 	if err != nil {
@@ -639,13 +642,14 @@ func (w *Worker) commit(ctx context.Context, row *claimRow, in commitInput) erro
 	// Build the context prefix from data we already have on the row.
 	sharer, channelName, dateStr := w.chunkContext(ctx, tx, row)
 	for i, c := range in.chunks {
-		prefix := ContextPrefix(row.filename, sharer, channelName, dateStr, c)
+		prefix := events.SanitizeText(ContextPrefix(row.filename, sharer, channelName, dateStr, c))
+		content := events.SanitizeText(c.Content)
 		if _, err := tx.Exec(ctx, `
 			INSERT INTO event_chunks
 				(event_id, kind, chunk_idx, content, context_prefix, event_document_id, occurred_at)
 			VALUES ($1, 'document_text', $2, $3, $4, $5,
 			        (SELECT occurred_at FROM events WHERE id = $1))
-		`, row.eventID, i, c.Content, prefix, row.documentID); err != nil {
+		`, row.eventID, i, content, prefix, row.documentID); err != nil {
 			return fmt.Errorf("insert chunk %d: %w", i, err)
 		}
 	}
@@ -894,15 +898,15 @@ func (w *Worker) updateGauges(ctx context.Context) {
 		return
 	}
 	var pending, stranded, partial int64
-	_ = w.Pool.QueryRow(ctx, `
+	_ = w.Pool.QueryRow(ctx, fmt.Sprintf(`
 		SELECT
 		  (SELECT count(*) FROM event_documents
-		    WHERE extracted_at IS NULL AND failure_count < $1),
+		    WHERE extracted_at IS NULL AND failure_count < %d),
 		  (SELECT count(*) FROM event_documents
-		    WHERE extracted_at IS NULL AND failure_count >= $1),
+		    WHERE extracted_at IS NULL AND failure_count >= %d),
 		  (SELECT count(*) FROM event_documents
 		    WHERE incomplete_reason IS NOT NULL)
-	`, events.MaxFailures).Scan(&pending, &stranded, &partial)
+	`, events.MaxFailures, events.MaxFailures)).Scan(&pending, &stranded, &partial)
 	w.metrics.pending.Set(float64(pending))
 	w.metrics.stranded.Set(float64(stranded))
 	w.metrics.partial.Set(float64(partial))

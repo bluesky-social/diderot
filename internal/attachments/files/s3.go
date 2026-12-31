@@ -101,11 +101,17 @@ func (m *s3Mirror) Get(ctx context.Context, key string) ([]byte, string, error) 
 		return nil, "", classifyAWSError(fmt.Errorf("GetObject %s/%s: %w", m.bucket, key, err))
 	}
 	defer func() { _ = out.Body.Close() }()
-	data, err := io.ReadAll(out.Body)
+	const maxS3ObjectBytes = 32 << 20
+	data, err := io.ReadAll(io.LimitReader(out.Body, maxS3ObjectBytes+1))
 	if err != nil {
 		// Body read failures are network-level — classify as
 		// transient by default.
 		return nil, "", classifyAWSError(fmt.Errorf("read body %s/%s: %w", m.bucket, key, err))
+	}
+	if len(data) > maxS3ObjectBytes {
+		return nil, "", &PermanentError{
+			Underlying: fmt.Errorf("GetObject %s/%s: exceeds %d-byte limit", m.bucket, key, maxS3ObjectBytes),
+		}
 	}
 	ct := ""
 	if out.ContentType != nil {

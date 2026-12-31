@@ -16,7 +16,8 @@ Diderot can also answer in Discord, as it does in Slack: see
   message it replies to, forwarded text, embed titles, attachment names, and
   reaction counts. Joins, pins and other notices are left out.
 - Thread messages are grouped with the message that started the thread (or
-  the forum post's first message), so `expand` returns the whole thread.
+  the forum post's first message). `expand` returns up to 200 messages,
+  subject to the 64 KiB content limit (`truncated: true` when cut short).
 - Images, attached or embedded, are captioned when the deployment has file
   storage (`DIDEROT_IMAGES_BUCKET`) and a captioning model. PDF, Word and
   Excel files are extracted to text when **Index documents** is on.
@@ -153,19 +154,22 @@ Discord at each question (a failed read grants nothing):
   channel, so it uses public content, the server's chosen channels that
   every member can read (`@everyone` may view them and read their history,
   and no overwrite denies either), and the channel itself when it is chosen
-  and everyone who can view it can read its history. Never more because of
-  who asked, and never a policy scope: a private channel's contents never
-  reach a public channel. In a [trusted server](#trusted-servers) it also
-  uses `internal`.
+  and everyone who can view it can read its history. The asker's own roles
+  never widen a channel answer, and it never receives a policy scope. In a
+  [trusted server](#trusted-servers), answers eligible for `internal` can
+  also draw on any Discord channel shared with **Everyone who can use
+  Diderot**, even if that channel is private in Discord.
 - **A DM, a private `/ask`, or a private summary** is read by its asker
   only, so it uses public content and the chosen channels, in the servers
   where Ask is on, that the asker can view and read the history of; and
   `internal` when the asker is a member of a trusted server. Only members
-  of such a server get answers.
-- A conversation continues only while its audience's access is unchanged:
-  when a channel opens or closes, or the asker's roles change, the next
-  question starts a new conversation, so no one can ask the model to repeat
-  what it read under access they no longer have.
+  of a server where Ask is enabled receive DM or private answers.
+- The conversation key depends on the audience's effective scopes. A different
+  scope set selects a different session; restoring a previous scope set can
+  resume its earlier conversation. This isolates histories by scope set, not
+  by individual event permissions (for example, if a previously shared session
+  becomes owner-only, its contents may still appear in earlier Ask history
+  even though new searches no longer return it).
 
 Usernames are only shown as who asked: a Discord account is never matched
 to a Diderot user, so no answer uses one person's own access (their agent
@@ -173,14 +177,13 @@ sessions, their private Slack channels).
 
 ### Trusted servers
 
-A server whose members are all your organisation's own people can be
+A server whose members are all your organization's own people can be
 **trusted** on the connector's page (**Trust *server***, off by default).
-Ask in a trusted server may then also answer from what everyone who can
-use Diderot may read (the `internal` scope: Notion, Linear, Markdown
-folders, agent sessions that are not owner-only, and the Discord channels
-whose visibility is everyone who can use Diderot). Anyone who is a member
-of the server can then ask about that content, so trust a server only if
-membership is limited to your people.
+Ask in a trusted server may then also answer from the `internal` scope
+(Notion, Linear, Markdown folders, non-private agent sessions, and Discord
+channels whose visibility is "Everyone who can use Diderot" — not Slack
+channels). Anyone who is a member of the server can then ask about that
+content, so trust a server only if membership is limited to your people.
 
 - An answer in a trusted server's channel or thread uses `internal` on top
   of what its audience can read, because only members see it. Not in an
@@ -194,8 +197,11 @@ membership is limited to your people.
   Membership Screening doesn't count, and a membership in an untrusted
   server never does.
 - Policy scopes (`corpus:<name>`) are never used.
-- Trusting a server, or no longer, starts new conversations: a thread or DM
-  that continues afterwards does so with the new access, in a new session.
+- Discord selects the Ask session by hashing the audience's effective scopes.
+  A trust change that alters those scopes switches the next turn to a
+  different session key (reverting back to the previous scopes returns to the
+  earlier session key, so do not rely on toggling trust to clear chat
+  history).
 - Bots and bridges in a trusted server that relay its messages elsewhere
   take its answers with them; remove them, or don't trust the server.
 

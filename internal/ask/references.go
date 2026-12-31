@@ -169,7 +169,7 @@ func ParseReferences(input string, linearTeams map[string]struct{}) []CorpusRefe
 	}
 
 	for _, loc := range linearKeyRE.FindAllStringIndex(input, -1) {
-		if inURL(loc[0], loc[1]) {
+		if inURL(loc[0], loc[1]) || partOfLongerName(input, loc[0], loc[1]) {
 			continue
 		}
 		raw := input[loc[0]:loc[1]]

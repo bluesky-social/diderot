@@ -398,7 +398,7 @@ func (s *Server) handleSetup(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "setup checklist failed", http.StatusInternalServerError)
 		return
 	}
-	token, err := issueCSRFToken(w, r)
+	token, err := s.issueCSRFToken(w, r)
 	if err != nil {
 		http.Error(w, "CSRF token failed", http.StatusInternalServerError)
 		return
@@ -497,7 +497,7 @@ func (s *Server) handleOrganization(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "organization read failed", http.StatusInternalServerError)
 		return
 	}
-	token, err := issueCSRFToken(w, r)
+	token, err := s.issueCSRFToken(w, r)
 	if err != nil {
 		http.Error(w, "CSRF token failed", http.StatusInternalServerError)
 		return
@@ -519,7 +519,7 @@ func (s *Server) renderOrganizationError(w http.ResponseWriter, r *http.Request,
 		http.Error(w, "organization read failed", http.StatusInternalServerError)
 		return
 	}
-	token, tokenErr := issueCSRFToken(w, r)
+	token, tokenErr := s.issueCSRFToken(w, r)
 	if tokenErr != nil {
 		http.Error(w, "CSRF token failed", http.StatusInternalServerError)
 		return
@@ -592,7 +592,7 @@ func (s *Server) renderModelsWith(w http.ResponseWriter, r *http.Request, status
 	if posted != nil {
 		posted.apply(&models)
 	}
-	token, err := issueCSRFToken(w, r)
+	token, err := s.issueCSRFToken(w, r)
 	if err != nil {
 		http.Error(w, "CSRF token failed", http.StatusInternalServerError)
 		return
@@ -775,7 +775,7 @@ func (s *Server) handleAccess(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "access summary failed", http.StatusInternalServerError)
 		return
 	}
-	token, err := issueCSRFToken(w, r)
+	token, err := s.issueCSRFToken(w, r)
 	if err != nil {
 		http.Error(w, "CSRF token failed", http.StatusInternalServerError)
 		return

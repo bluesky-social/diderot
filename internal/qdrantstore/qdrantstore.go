@@ -554,26 +554,54 @@ func (s *Store) SetScope(ctx context.Context, ids []uint64, scope string) error 
 	return nil
 }
 
+// OccurredAtBatch groups point IDs sharing an occurred_at timestamp for a
+// single batched Qdrant payload update.
+type OccurredAtBatch struct {
+	IDs        []uint64
+	OccurredAt time.Time
+}
+
 func (s *Store) SetOccurredAt(ctx context.Context, ids []uint64, occurredAt time.Time) error {
 	if len(ids) == 0 {
+		return nil
+	}
+	return s.SetOccurredAtBatch(ctx, []OccurredAtBatch{{IDs: ids, OccurredAt: occurredAt}})
+}
+
+// SetOccurredAtBatch patches `occurred_at` across multiple timestamp groups in
+// one Qdrant UpdateBatch RPC with a single Wait=true flush, avoiding per-point
+// round-trips when rescoping chunks with distinct microsecond timestamps.
+func (s *Store) SetOccurredAtBatch(ctx context.Context, batches []OccurredAtBatch) error {
+	ops := make([]*qdrant.PointsUpdateOperation, 0, len(batches))
+	totalPoints := 0
+	for _, b := range batches {
+		if len(b.IDs) == 0 {
+			continue
+		}
+		pointIDs := make([]*qdrant.PointId, len(b.IDs))
+		for i, id := range b.IDs {
+			pointIDs[i] = qdrant.NewIDNum(id)
+		}
+		totalPoints += len(b.IDs)
+		ops = append(ops, qdrant.NewPointsUpdateSetPayload(&qdrant.PointsUpdateOperation_SetPayload{
+			Payload:        qdrant.NewValueMap(map[string]any{"occurred_at": b.OccurredAt.UTC().Format(time.RFC3339Nano)}),
+			PointsSelector: qdrant.NewPointsSelector(pointIDs...),
+		}))
+	}
+	if len(ops) == 0 {
 		return nil
 	}
 	timer := s.metrics.startTimer("set_occurred_at")
 	var err error
 	defer func() { timer.done(err) }()
-	pointIDs := make([]*qdrant.PointId, len(ids))
-	for index, id := range ids {
-		pointIDs[index] = qdrant.NewIDNum(id)
-	}
 	wait := true
-	_, err = s.cli.SetPayload(ctx, &qdrant.SetPayloadPoints{
+	_, err = s.cli.UpdateBatch(ctx, &qdrant.UpdateBatchPoints{
 		CollectionName: s.collection,
-		Payload:        qdrant.NewValueMap(map[string]any{"occurred_at": occurredAt.UTC().Format(time.RFC3339Nano)}),
-		PointsSelector: qdrant.NewPointsSelector(pointIDs...),
 		Wait:           &wait,
+		Operations:     ops,
 	})
 	if err != nil {
-		return fmt.Errorf("qdrantstore: set recency on %d points: %w", len(ids), err)
+		return fmt.Errorf("qdrantstore: set recency on %d points (%d groups): %w", totalPoints, len(ops), err)
 	}
 	return nil
 }
@@ -706,7 +734,7 @@ func (s *Store) SearchEachSource(
 		GroupBy:        "source",
 		GroupSize:      &perSource,
 		Limit:          &groups,
-		WithPayload:    qdrant.NewWithPayload(true),
+		WithPayload:    qdrant.NewWithPayloadInclude("event_id"),
 	}
 	if f := buildFilter(filters); f != nil {
 		req.Filter = f
@@ -760,7 +788,7 @@ func (s *Store) Search(
 		CollectionName: s.collection,
 		Query:          qdrant.NewQuery(vector...),
 		Limit:          &topK,
-		WithPayload:    qdrant.NewWithPayload(true),
+		WithPayload:    qdrant.NewWithPayloadInclude("event_id"),
 	}
 	if f := buildFilter(filters); f != nil {
 		req.Filter = f

@@ -8,6 +8,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/bluesky-social/diderot/internal/attachments/files"
+	"github.com/bluesky-social/diderot/internal/events"
 )
 
 type postgresPageCheckpointStore struct {
@@ -87,7 +88,7 @@ func (s *postgresPageCheckpointStore) Save(
 		)
 		SELECT page_number, markdown, cost_usd, truncated
 		  FROM inserted
-	`, s.documentID, s.sourceSHA256, modelID, page.PageNumber, page.Markdown,
+	`, s.documentID, s.sourceSHA256, modelID, page.PageNumber, events.SanitizeText(page.Markdown),
 		page.CostUSD, page.Truncated,
 	).Scan(
 		&saved.PageNumber, &saved.Markdown, &saved.CostUSD, &saved.Truncated,

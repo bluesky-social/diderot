@@ -479,15 +479,26 @@ type ChangePolicy struct {
 }
 
 const restampSessionScopeSQL = `
-	UPDATE events
-	   SET scope = $1
-	 WHERE source = 'agent_session'
-	   AND deleted = false
-	   AND scope IS DISTINCT FROM $1
-	   AND (
-	       external_id = $2
-	       OR (external_id ^@ $3 AND raw->>'event_kind' = $4)
-	   )
+	WITH changed AS (
+		UPDATE events
+		   SET scope = $1,
+		       updated_at = now()
+		 WHERE source = 'agent_session'
+		   AND deleted = false
+		   AND scope IS DISTINCT FROM $1
+		   AND (
+		       external_id = $2
+		       OR (external_id ^@ $3 AND raw->>'event_kind' = $4)
+		   )
+		RETURNING id
+	)
+	UPDATE event_chunks
+	   SET scope_sync_needed = true,
+	       scope_sync_attempts = 0,
+	       scope_sync_next_attempt_at = now(),
+	       scope_sync_last_error = NULL
+	  FROM changed
+	 WHERE event_chunks.event_id = changed.id
 `
 
 // SkippedChange is one feed-page change UpsertChangesScopedAt left out
@@ -531,11 +542,10 @@ type SkippedChange struct {
 // page is discarded with ErrCursorMoved, so a drain paging from memory can
 // never overwrite a position written underneath it.
 //
-// A re-stamp here changes events.scope only. It does not queue a Qdrant
-// payload patch, so a point's payload keeps its earlier scope until the
-// session publishes again or a `diderot qdrant-audit` run marks the
-// mismatch. Retrieval re-checks every hit against events.scope in Postgres,
-// and that filter is what enforces the new scope from this commit on.
+// A re-stamp here updates events.scope, bumps events.updated_at, and queues
+// event_chunks.scope_sync_needed so the scope sync worker updates Qdrant's
+// payload in both directions (private->shared and shared->private). Retrieval
+// also re-checks events.scope in Postgres on every hit.
 func (s *Store) UpsertChangesScopedAt(ctx context.Context, changes []SessionChange, after, nextCursor int64, decide func(SessionChange) ChangePolicy) ([]Identity, []SkippedChange, error) {
 	if len(changes) == 0 {
 		return nil, nil, nil
@@ -736,6 +746,11 @@ func upsertCandidateTx(ctx context.Context, tx pgx.Tx, ch SessionChange, decisio
 	admitted := !ch.Deleted && decision.Admitted
 	visibilityScope := decision.VisibilityScope
 	canonicalOwner := CanonicalOwner(ch.Owner)
+	if !admitted {
+		visibilityScope = events.ScopeInternal
+	} else if visibilityScope != events.ScopeInternal && visibilityScope != events.ScopeOwner(canonicalOwner) {
+		return false, fmt.Errorf("%w: scope %q for owner %q", ErrInvalidVisibilityScope, visibilityScope, ch.Owner)
+	}
 	if _, ok := lockedOwners[canonicalOwner]; !ok {
 		if err := lockOwnerPrivacyTx(ctx, tx, canonicalOwner); err != nil {
 			return false, err
@@ -777,11 +792,6 @@ func upsertCandidateTx(ctx context.Context, tx pgx.Tx, ch SessionChange, decisio
 				return false, err
 			}
 		}
-	}
-	if !admitted {
-		visibilityScope = events.ScopeInternal
-	} else if visibilityScope != events.ScopeInternal && visibilityScope != events.ScopeOwner(canonicalOwner) {
-		return false, fmt.Errorf("%w: scope %q for owner %q", ErrInvalidVisibilityScope, visibilityScope, ch.Owner)
 	}
 	var effectiveVisibilityScope string
 	if err := tx.QueryRow(ctx, `
