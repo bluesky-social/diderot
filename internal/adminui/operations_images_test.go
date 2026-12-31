@@ -38,7 +38,7 @@ func seedCaptionedImage(t *testing.T, pool *pgxpool.Pool, externalID, model stri
 // queues exactly those on a confirmed request, and then says they are waiting.
 func TestOperationsDescribeImagesAgainBrowserWorkflow(t *testing.T) {
 	ctx := context.Background()
-	pool, err := pgxpool.New(ctx, testdb.URL(t, "adminui_operations_images"))
+	pool, err := pgxpool.New(ctx, testdb.URL(t, "adminui"))
 	require.NoError(t, err)
 	t.Cleanup(pool.Close)
 	_, err = pool.Exec(ctx, `TRUNCATE admin_audit_log, events RESTART IDENTITY CASCADE`)

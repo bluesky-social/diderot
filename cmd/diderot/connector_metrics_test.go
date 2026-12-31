@@ -48,7 +48,7 @@ func (workingNotes) Run(ctx context.Context, deps source.Deps, _ settings.Resolv
 // run is handed: what it writes, its workers' successes, and a run that
 // ends with an error.
 func TestSourceRunCountsItsBaseMetrics(t *testing.T) {
-	pool := ingestTestPool(t, "cmd_connector_metrics")
+	pool := ingestTestPool(t, "cmd_diderot")
 	reg := prometheus.NewRegistry()
 	metrics := settings.NewConnectorMetrics(reg).For("notes")
 	runner := sourceRunner{Source: workingNotes{}, deps: source.Deps{

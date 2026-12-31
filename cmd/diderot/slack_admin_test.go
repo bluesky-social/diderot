@@ -71,7 +71,7 @@ func (s *slackCalls) serve(t *testing.T) string {
 // a user token added, Slack turned off and on.
 func TestSlackAdminFollowsTheSavedSettings(t *testing.T) {
 	ctx := t.Context()
-	pool := ingestTestPool(t, "cmd_slack_admin")
+	pool := ingestTestPool(t, "cmd_diderot")
 	_, err := pool.Exec(ctx, `TRUNCATE slack_channel_sync, slack_ingest_blacklist, slack_users`)
 	require.NoError(t, err)
 	env := map[string]string{
@@ -153,7 +153,7 @@ func TestSlackAdminFollowsTheSavedSettings(t *testing.T) {
 // the start of a term, and runs it once the run is up or when Slack is off.
 func TestReembedJobsWaitForTheSlackRun(t *testing.T) {
 	ctx := t.Context()
-	pool := ingestTestPool(t, "cmd_reembed_jobs")
+	pool := ingestTestPool(t, "cmd_diderot")
 	_, err := pool.Exec(ctx, `TRUNCATE admin_jobs`)
 	require.NoError(t, err)
 	store := settings.NewStore(pool, discardLogger()).WithConnectors(settings.NewRegistry(slackcx.Connector{}), settings.Secrets{

@@ -14,7 +14,7 @@ import (
 // last read and how many sessions wait, are indexed, excluded or deleted.
 func TestSessionFeedStatusCountsSessions(t *testing.T) {
 	ctx := t.Context()
-	pool := ingestTestPool(t, "cmd_session_status")
+	pool := ingestTestPool(t, "cmd_diderot")
 	_, err := pool.Exec(ctx, `TRUNCATE session_ingest_candidates, session_ingest_cursor CASCADE`)
 	require.NoError(t, err)
 	old := time.Now().Add(-48 * time.Hour)
@@ -70,7 +70,7 @@ func TestSessionFeedStatusCountsSessions(t *testing.T) {
 // of the feed; the first read is.
 func TestSessionFeedStatusLastRead(t *testing.T) {
 	ctx := t.Context()
-	pool := ingestTestPool(t, "cmd_session_status_read")
+	pool := ingestTestPool(t, "cmd_diderot")
 	_, err := pool.Exec(ctx, `TRUNCATE session_ingest_candidates, session_ingest_cursor CASCADE`)
 	require.NoError(t, err)
 	_, err = pool.Exec(ctx, `INSERT INTO session_ingest_cursor DEFAULT VALUES`)

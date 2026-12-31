@@ -182,6 +182,103 @@ func TestURLHoldsItsClone(t *testing.T) {
 	}
 }
 
+// TestURLFastResetRestoresGoldenStateAndRecoversFromDrop checks that a repeat
+// URL call for the same clone resets mutated rows, sequences, and deleted
+// golden seed rows without losing fidelity, and transparently re-clones if the
+// database is dropped externally between calls.
+func TestURLFastResetRestoresGoldenStateAndRecoversFromDrop(t *testing.T) {
+	_, admin := maintenanceConn(t)
+	key := fmt.Sprintf("testdb_reset_%08x", rand.Uint32())
+	cloneURL := URL(t, key)
+	parsed, err := url.Parse(cloneURL)
+	if err != nil {
+		t.Fatalf("parse clone URL: %v", err)
+	}
+	dbName := strings.TrimPrefix(parsed.Path, "/")
+	t.Cleanup(func() {
+		_ = terminateBackends(context.Background(), admin, dbName)
+		_ = dropDatabase(context.Background(), admin, dbName)
+	})
+
+	conn := connect(t, cloneURL)
+	var orgBefore string
+	if err := conn.QueryRow(t.Context(),
+		`SELECT settings::text FROM connector_settings WHERE connector = 'org'`).Scan(&orgBefore); err != nil {
+		t.Fatalf("read golden org row: %v", err)
+	}
+	var seqBefore int64
+	if err := conn.QueryRow(t.Context(),
+		`INSERT INTO admin_audit_log (actor_email, action, target, status, details)
+		 VALUES ('a@example.com', 'test', 't', 'succeeded', '{}') RETURNING id`).Scan(&seqBefore); err != nil {
+		t.Fatalf("insert audit row: %v", err)
+	}
+	if _, err := conn.Exec(t.Context(), `DELETE FROM connector_settings WHERE connector = 'org'`); err != nil {
+		t.Fatalf("delete golden seed row: %v", err)
+	}
+	if _, err := conn.Exec(t.Context(), `UPDATE session_ingest_control SET summarization_enabled = false`); err != nil {
+		t.Fatalf("mutate golden seed row: %v", err)
+	}
+	// Leave conn open to verify reset terminates lingering backends cleanly.
+
+	// Second call takes the in-place fast-reset path.
+	if got := URL(t, key); got != cloneURL {
+		t.Fatalf("second URL = %q, want %q", got, cloneURL)
+	}
+	conn2 := connect(t, cloneURL)
+	var orgAfter string
+	if err := conn2.QueryRow(t.Context(),
+		`SELECT settings::text FROM connector_settings WHERE connector = 'org'`).Scan(&orgAfter); err != nil {
+		t.Fatalf("read restored org row: %v", err)
+	}
+	if orgAfter != orgBefore {
+		t.Fatalf("restored org settings = %s, want %s", orgAfter, orgBefore)
+	}
+	var summarizationEnabled bool
+	if err := conn2.QueryRow(t.Context(),
+		`SELECT summarization_enabled FROM session_ingest_control WHERE id`).Scan(&summarizationEnabled); err != nil {
+		t.Fatalf("read restored session_ingest_control: %v", err)
+	}
+	if !summarizationEnabled {
+		t.Fatalf("summarization_enabled = false after reset, want true")
+	}
+	var auditCount int
+	if err := conn2.QueryRow(t.Context(), `SELECT count(*) FROM admin_audit_log`).Scan(&auditCount); err != nil {
+		t.Fatalf("count audit rows: %v", err)
+	}
+	if auditCount != 0 {
+		t.Fatalf("admin_audit_log count = %d after reset, want 0", auditCount)
+	}
+	var seqAfter int64
+	if err := conn2.QueryRow(t.Context(),
+		`INSERT INTO admin_audit_log (actor_email, action, target, status, details)
+		 VALUES ('b@example.com', 'test', 't', 'succeeded', '{}') RETURNING id`).Scan(&seqAfter); err != nil {
+		t.Fatalf("insert audit row after reset: %v", err)
+	}
+	if seqAfter != seqBefore {
+		t.Fatalf("identity sequence after reset = %d, want %d", seqAfter, seqBefore)
+	}
+	_ = conn2.Close(t.Context())
+
+	// Drop the clone externally and confirm URL falls back to a fresh template clone.
+	if err := terminateBackends(t.Context(), admin, dbName); err != nil {
+		t.Fatalf("terminate backends: %v", err)
+	}
+	if err := dropDatabase(t.Context(), admin, dbName); err != nil {
+		t.Fatalf("drop clone externally: %v", err)
+	}
+	if got := URL(t, key); got != cloneURL {
+		t.Fatalf("recovered URL = %q, want %q", got, cloneURL)
+	}
+	conn3 := connect(t, cloneURL)
+	if err := conn3.QueryRow(t.Context(),
+		`SELECT settings::text FROM connector_settings WHERE connector = 'org'`).Scan(&orgAfter); err != nil {
+		t.Fatalf("read recovered org row: %v", err)
+	}
+	if orgAfter != orgBefore {
+		t.Fatalf("recovered org settings = %s, want %s", orgAfter, orgBefore)
+	}
+}
+
 // maintenanceConn returns DIDEROT_TEST_DB_URL and a connection to its
 // cluster's maintenance database, skipping without it.
 func maintenanceConn(t *testing.T) (string, *pgx.Conn) {

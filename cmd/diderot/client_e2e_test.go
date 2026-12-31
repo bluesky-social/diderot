@@ -67,7 +67,7 @@ func clientRun(t *testing.T, bin, stdin string, args ...string) (map[string]any,
 // machine would, against a real server with an API token.
 func TestClientAgainstARealServer(t *testing.T) {
 	model := newFakeAskModel(t)
-	askServeEnv(t, "cmd_client_e2e", model)
+	askServeEnv(t, "cmd_diderot", model)
 	t.Setenv("DIDEROT_LEADER_ELECTION", "false")
 	token := "client-e2e-token-0123456789abcdef"
 	digest := sha256.Sum256([]byte(token))
@@ -176,7 +176,7 @@ func isolateClientHome(t *testing.T) string {
 // access token the identity provider issued.
 func TestClientSignsInToAnOIDCServer(t *testing.T) {
 	model := newFakeAskModel(t)
-	askServeEnv(t, "cmd_client_oidc_e2e", model)
+	askServeEnv(t, "cmd_diderot", model)
 	t.Setenv("DIDEROT_LEADER_ELECTION", "false")
 	idp := authtest.NewIdP(t)
 	idp.RegisterClient("diderot-cli", "")

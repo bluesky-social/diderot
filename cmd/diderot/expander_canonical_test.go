@@ -21,7 +21,7 @@ import (
 
 func TestExpandCanonicalSessionWithoutProvenanceSelectors(test *testing.T) {
 	ctx := context.Background()
-	pool, err := pgxpool.New(ctx, testdb.URL(test, "cmd_expander_canonical"))
+	pool, err := pgxpool.New(ctx, testdb.URL(test, "cmd_diderot"))
 	require.NoError(test, err)
 	test.Cleanup(pool.Close)
 	sink := events.NewDBSink(pool, prometheus.NewRegistry())

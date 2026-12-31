@@ -16,7 +16,7 @@ import (
 // the backfill waiting, with its project.
 func TestStatusReadsTheSyncState(t *testing.T) {
 	ctx := t.Context()
-	pool, err := pgxpool.New(ctx, testdb.URL(t, "linear_status"))
+	pool, err := pgxpool.New(ctx, testdb.URL(t, "linear"))
 	require.NoError(t, err)
 	t.Cleanup(pool.Close)
 	at := time.Date(2026, 11, 1, 12, 0, 0, 0, time.UTC)

@@ -110,7 +110,7 @@ func TestModelTesterReportsWithoutEchoing(t *testing.T) {
 
 func TestWhileLiveSkipsWorkDuringSetup(t *testing.T) {
 	ctx := context.Background()
-	pool, err := pgxpool.New(ctx, testdb.URL(t, "cmd_setup"))
+	pool, err := pgxpool.New(ctx, testdb.URL(t, "cmd_diderot"))
 	require.NoError(t, err)
 	t.Cleanup(pool.Close)
 	_, err = pool.Exec(ctx, `

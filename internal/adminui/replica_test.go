@@ -49,7 +49,7 @@ func (m *botMembership) Kick(_ context.Context, channelID string) error {
 // enabled and works; with Slack off the page says so.
 func TestPagesActOnAReplicaWithoutLeaderWork(t *testing.T) {
 	ctx := context.Background()
-	pool, err := pgxpool.New(ctx, testdb.URL(t, "adminui_replica"))
+	pool, err := pgxpool.New(ctx, testdb.URL(t, "adminui"))
 	require.NoError(t, err)
 	t.Cleanup(pool.Close)
 	_, err = pool.Exec(ctx, `

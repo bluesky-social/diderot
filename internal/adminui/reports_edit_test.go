@@ -25,7 +25,7 @@ import (
 // new report.
 func TestReportEditKeepsATargetItCannotResolve(t *testing.T) {
 	ctx := context.Background()
-	pool, err := pgxpool.New(ctx, testdb.URL(t, "adminui_reports"))
+	pool, err := pgxpool.New(ctx, testdb.URL(t, "adminui"))
 	require.NoError(t, err)
 	t.Cleanup(pool.Close)
 	_, err = pool.Exec(ctx, `TRUNCATE admin_audit_log, scheduled_reports, slack_channel_info, slack_users RESTART IDENTITY CASCADE`)

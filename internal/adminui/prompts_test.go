@@ -81,7 +81,7 @@ func newPromptBrowser(t *testing.T) *promptBrowser {
 func newPromptBrowserWith(t *testing.T, bundle promptcatalog.Bundle) *promptBrowser {
 	t.Helper()
 	ctx := context.Background()
-	pool, err := pgxpool.New(ctx, testdb.URL(t, "adminui_prompts"))
+	pool, err := pgxpool.New(ctx, testdb.URL(t, "adminui"))
 	require.NoError(t, err)
 	t.Cleanup(pool.Close)
 	_, err = pool.Exec(ctx, `

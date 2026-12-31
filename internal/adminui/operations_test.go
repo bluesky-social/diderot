@@ -93,7 +93,7 @@ func statusServer(pool *pgxpool.Pool, summaries SessionSummaryControl) *Server {
 
 func TestStatusSaysWhatTheBackgroundWorkAndSourcesAreDoing(t *testing.T) {
 	ctx := context.Background()
-	pool, err := pgxpool.New(ctx, testdb.URL(t, "adminui_operations"))
+	pool, err := pgxpool.New(ctx, testdb.URL(t, "adminui"))
 	require.NoError(t, err)
 	t.Cleanup(pool.Close)
 	_, err = pool.Exec(ctx, `TRUNCATE events, admin_jobs, slack_channel_sync, slack_channel_config, notion_sync_runs,
@@ -197,7 +197,7 @@ func workIDs(rows []workRow) []string {
 
 func TestOperationsReembedBrowserWorkflow(t *testing.T) {
 	ctx := context.Background()
-	pool, err := pgxpool.New(ctx, testdb.URL(t, "adminui_operations_reembed"))
+	pool, err := pgxpool.New(ctx, testdb.URL(t, "adminui"))
 	require.NoError(t, err)
 	t.Cleanup(pool.Close)
 	_, err = pool.Exec(ctx, `TRUNCATE admin_audit_log, admin_jobs RESTART IDENTITY`)
@@ -317,7 +317,7 @@ func TestOperationsReembedBrowserWorkflow(t *testing.T) {
 
 func TestJobsPageListsJobsAndPages(t *testing.T) {
 	ctx := context.Background()
-	pool, err := pgxpool.New(ctx, testdb.URL(t, "adminui_operations_jobs"))
+	pool, err := pgxpool.New(ctx, testdb.URL(t, "adminui"))
 	require.NoError(t, err)
 	t.Cleanup(pool.Close)
 	_, err = pool.Exec(ctx, `TRUNCATE admin_jobs, slack_channel_info RESTART IDENTITY CASCADE`)
@@ -362,7 +362,7 @@ func TestJobsPageListsJobsAndPages(t *testing.T) {
 
 func TestOperationsSessionSummarizationBrowserWorkflow(t *testing.T) {
 	ctx := context.Background()
-	pool, err := pgxpool.New(ctx, testdb.URL(t, "adminui_session_summarization"))
+	pool, err := pgxpool.New(ctx, testdb.URL(t, "adminui"))
 	require.NoError(t, err)
 	t.Cleanup(pool.Close)
 	_, err = pool.Exec(ctx, `TRUNCATE admin_audit_log, session_ingest_control RESTART IDENTITY`)
@@ -420,7 +420,7 @@ func TestOperationsSessionSummarizationBrowserWorkflow(t *testing.T) {
 // summaries, the page says so and offers no switch that can't apply.
 func TestJobsSaysWhySessionSummariesDontRun(t *testing.T) {
 	ctx := context.Background()
-	pool, err := pgxpool.New(ctx, testdb.URL(t, "adminui_session_summarization_reason"))
+	pool, err := pgxpool.New(ctx, testdb.URL(t, "adminui"))
 	require.NoError(t, err)
 	t.Cleanup(pool.Close)
 	_, err = pool.Exec(ctx, `UPDATE session_ingest_control SET summarization_enabled = true`)
@@ -464,7 +464,7 @@ func TestJobsSaysWhySessionSummariesDontRun(t *testing.T) {
 // and an item that is failing and being retried is being worked on.
 func TestStalledMeasuresAnItemsOwnWaitInItsQueue(t *testing.T) {
 	ctx := context.Background()
-	pool, err := pgxpool.New(ctx, testdb.URL(t, "adminui_operations"))
+	pool, err := pgxpool.New(ctx, testdb.URL(t, "adminui"))
 	require.NoError(t, err)
 	t.Cleanup(pool.Close)
 	reset := func() int64 {

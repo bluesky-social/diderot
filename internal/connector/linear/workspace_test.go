@@ -19,7 +19,7 @@ import (
 // and the backfill in progress, and the same workspace keeps them.
 func TestAnotherWorkspaceStartsTheSyncOver(t *testing.T) {
 	ctx := t.Context()
-	pool, err := pgxpool.New(ctx, testdb.URL(t, "linear_workspace"))
+	pool, err := pgxpool.New(ctx, testdb.URL(t, "linear"))
 	require.NoError(t, err)
 	t.Cleanup(pool.Close)
 	_, err = pool.Exec(ctx, `DELETE FROM source_state WHERE source = $1`, ConnectorName)

@@ -149,7 +149,7 @@ func ptr[T any](v T) *T { return &v }
 func newSetupHarness(t *testing.T) *setupHarness {
 	t.Helper()
 	ctx := context.Background()
-	pool, err := pgxpool.New(ctx, testdb.URL(t, "adminui_setup"))
+	pool, err := pgxpool.New(ctx, testdb.URL(t, "adminui"))
 	require.NoError(t, err)
 	t.Cleanup(pool.Close)
 	_, err = pool.Exec(ctx, `TRUNCATE admin_audit_log RESTART IDENTITY`)

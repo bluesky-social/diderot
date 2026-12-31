@@ -21,6 +21,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/bluesky-social/diderot/internal/ask"
+	"github.com/bluesky-social/diderot/internal/leader"
 )
 
 // fakeAskModel stands in for the provider of Ask's model: it answers the
@@ -550,7 +551,7 @@ func mcpAnswer(t *testing.T, task map[string]any) string {
 // running waits for it, then answers with that turn in its history.
 func TestAskOnOneReplica(t *testing.T) {
 	model := newFakeAskModel(t)
-	askServeEnv(t, "cmd_serve_ask_one", model)
+	askServeEnv(t, "cmd_diderot", model)
 	t.Setenv("DIDEROT_LEADER_ELECTION", "false")
 	replica := startAskReplica(t, "replica")
 
@@ -597,8 +598,19 @@ func TestAskOnOneReplica(t *testing.T) {
 // frees the session at once, and logs no error; and a request that never
 // ends holds a shutdown only for the listeners' short grace.
 func TestAskOnEveryReplica(t *testing.T) {
+	shorten(t, &settingsPollInterval, 100*time.Millisecond)
+	prevLeader := postgresLeaderOptions
+	postgresLeaderOptions = leader.PostgresOptions{
+		RetryPeriod:    100 * time.Millisecond,
+		CheckInterval:  100 * time.Millisecond,
+		CheckTimeout:   100 * time.Millisecond,
+		TakeoverDelay:  250 * time.Millisecond,
+		SessionTimeout: 2 * time.Second,
+	}
+	t.Cleanup(func() { postgresLeaderOptions = prevLeader })
+
 	model := newFakeAskModel(t)
-	askServeEnv(t, "cmd_serve_ask_replicas", model)
+	askServeEnv(t, "cmd_diderot", model)
 	t.Setenv("DIDEROT_LEADER_BACKEND", "postgres")
 	leader := startAskReplica(t, "leader")
 	leader.waitLog(t, "acquired leader lock; waiting out takeover delay")

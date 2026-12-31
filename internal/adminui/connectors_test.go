@@ -238,7 +238,7 @@ func TestConnectorPageIsGeneratedFromFields(t *testing.T) {
 // item, and invites setting up one never set up.
 func TestConnectorsListSourcesToolsAndAutomations(t *testing.T) {
 	ctx := context.Background()
-	pool, err := pgxpool.New(ctx, testdb.URL(t, "adminui_connectors"))
+	pool, err := pgxpool.New(ctx, testdb.URL(t, "adminui"))
 	require.NoError(t, err)
 	t.Cleanup(pool.Close)
 	externalID := "connectors-list-" + time.Now().Format(time.RFC3339Nano)

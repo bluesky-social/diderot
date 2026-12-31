@@ -91,7 +91,7 @@ func TestSessionSummaryJobsNeedNoDeploymentSwitch(t *testing.T) {
 // a schedule saved on the Jobs and maintenance page applies with no restart;
 // with none saved it is the default.
 func TestSummaryThresholdsFollowTheSavedSchedule(t *testing.T) {
-	pool := ingestTestPool(t, "cmd_summary_thresholds")
+	pool := ingestTestPool(t, "cmd_diderot")
 	ctx := context.Background()
 	store := settings.NewStore(pool, discardLogger())
 	require.NoError(t, store.Load(ctx))
@@ -117,7 +117,7 @@ func TestSummaryThresholdsFollowTheSavedSchedule(t *testing.T) {
 // summaries the worker still records the sessions it sees, and with one it
 // summarizes; no deployment variable decides.
 func TestSessionIngestSummarizesOnceAModelIsChosen(t *testing.T) {
-	pool := ingestTestPool(t, "cmd_session_ingest_modes")
+	pool := ingestTestPool(t, "cmd_diderot")
 	cfg := &config.Config{SessionIngestTick: time.Minute, SessionIngestMaxRevisionBytes: 1 << 20, SessionIngestChunkConcurrency: 2}
 	feed := sessioningest.NewClientFeed(sessionfeed.NewClient("http://feed.invalid", "x", nil))
 	sink := events.NewDBSink(pool, prometheus.NewRegistry())

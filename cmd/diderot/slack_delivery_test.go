@@ -87,7 +87,7 @@ func slackRun(t *testing.T, pool *pgxpool.Pool, workspace *fakeWorkspace) slackc
 // through the run once it has ended.
 func TestSlackRunEndsAfterUsesInProgress(t *testing.T) {
 	ctx := t.Context()
-	pool := ingestTestPool(t, "cmd_reports")
+	pool := ingestTestPool(t, "cmd_diderot")
 	// stopping lends a run posting to workspace, starts use, waits for its
 	// post to reach Slack, and stops the run.
 	stopping := func(t *testing.T, workspace *fakeWorkspace, use func(*settings.Live[slackcx.Delivery]) error) (*settings.Live[slackcx.Delivery], chan error, chan struct{}) {
@@ -133,7 +133,7 @@ func TestSlackRunEndsAfterUsesInProgress(t *testing.T) {
 // while Slack is off.
 func TestChannelRefreshFollowsTheRunningSlack(t *testing.T) {
 	ctx := t.Context()
-	pool := ingestTestPool(t, "cmd_reports")
+	pool := ingestTestPool(t, "cmd_diderot")
 	live := &settings.Live[slackcx.Delivery]{}
 	refresh := slackChannelRefresh(live, pool)
 	refreshed, err := refresh(ctx)
@@ -150,7 +150,7 @@ func TestChannelRefreshFollowsTheRunningSlack(t *testing.T) {
 // re-embedding Slack while it is off ends with one error that says so.
 func TestReembedRebuildsThroughTheRunningSlack(t *testing.T) {
 	ctx := t.Context()
-	pool := ingestTestPool(t, "cmd_reports")
+	pool := ingestTestPool(t, "cmd_diderot")
 	_, err := pool.Exec(ctx, `TRUNCATE events RESTART IDENTITY CASCADE`)
 	require.NoError(t, err)
 	sink := events.NewDBSink(pool, prometheus.NewRegistry())
@@ -239,7 +239,7 @@ func (a *reportAgent) turnCount() int {
 // the next Slack run posts the saved report without writing it again.
 func TestScheduledReportsDeliverThroughTheRunningSlack(t *testing.T) {
 	ctx := t.Context()
-	pool := ingestTestPool(t, "cmd_reports")
+	pool := ingestTestPool(t, "cmd_diderot")
 	_, err := pool.Exec(ctx, `TRUNCATE scheduled_reports, ask_sessions RESTART IDENTITY CASCADE`)
 	require.NoError(t, err)
 	_, err = pool.Exec(ctx, `UPDATE connector_settings SET settings = '{"state":"live"}', version = version + 1 WHERE connector = 'org'`)

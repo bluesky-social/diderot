@@ -61,7 +61,7 @@ func seedFailures(t *testing.T, pool *pgxpool.Pool) {
 
 func TestFailuresAreGroupedByCause(t *testing.T) {
 	ctx := context.Background()
-	pool, err := pgxpool.New(ctx, testdb.URL(t, "adminui_failures"))
+	pool, err := pgxpool.New(ctx, testdb.URL(t, "adminui"))
 	require.NoError(t, err)
 	t.Cleanup(pool.Close)
 	seedFailures(t, pool)
@@ -105,7 +105,7 @@ func TestFailuresAreGroupedByCause(t *testing.T) {
 
 func TestFailuresOfAnUnknownCauseAreNamedPlainlyAndKeptApart(t *testing.T) {
 	ctx := context.Background()
-	pool, err := pgxpool.New(ctx, testdb.URL(t, "adminui_failures"))
+	pool, err := pgxpool.New(ctx, testdb.URL(t, "adminui"))
 	require.NoError(t, err)
 	t.Cleanup(pool.Close)
 	seedFailures(t, pool)
@@ -151,7 +151,7 @@ func TestFailuresOfAnUnknownCauseAreNamedPlainlyAndKeptApart(t *testing.T) {
 // beside it, labelled as the item's.
 func TestFailuresSayWhenEachItemLastFailed(t *testing.T) {
 	ctx := context.Background()
-	pool, err := pgxpool.New(ctx, testdb.URL(t, "adminui_failures"))
+	pool, err := pgxpool.New(ctx, testdb.URL(t, "adminui"))
 	require.NoError(t, err)
 	t.Cleanup(pool.Close)
 	_, err = pool.Exec(ctx, `TRUNCATE events, slack_channel_info, admin_audit_log RESTART IDENTITY CASCADE`)
@@ -199,7 +199,7 @@ func TestFailuresSayWhenEachItemLastFailed(t *testing.T) {
 // ones.
 func TestFailuresWithoutARecordedTimeShowNone(t *testing.T) {
 	ctx := context.Background()
-	pool, err := pgxpool.New(ctx, testdb.URL(t, "adminui_failures"))
+	pool, err := pgxpool.New(ctx, testdb.URL(t, "adminui"))
 	require.NoError(t, err)
 	t.Cleanup(pool.Close)
 	_, err = pool.Exec(ctx, `TRUNCATE events, slack_channel_info, admin_audit_log RESTART IDENTITY CASCADE`)
@@ -246,7 +246,7 @@ func TestFailuresWithoutARecordedTimeShowNone(t *testing.T) {
 
 func TestRetryingAFailureCausePutsItsItemsBack(t *testing.T) {
 	ctx := context.Background()
-	pool, err := pgxpool.New(ctx, testdb.URL(t, "adminui_failures_retry"))
+	pool, err := pgxpool.New(ctx, testdb.URL(t, "adminui"))
 	require.NoError(t, err)
 	t.Cleanup(pool.Close)
 	seedFailures(t, pool)
@@ -341,7 +341,7 @@ func seedSessionSummaries(t *testing.T, pool *pgxpool.Pool) {
 // is still being tried.
 func TestFailingSessionSummariesAreListedByCause(t *testing.T) {
 	ctx := context.Background()
-	pool, err := pgxpool.New(ctx, testdb.URL(t, "adminui_failures"))
+	pool, err := pgxpool.New(ctx, testdb.URL(t, "adminui"))
 	require.NoError(t, err)
 	t.Cleanup(pool.Close)
 	seedSessionSummaries(t, pool)
@@ -399,7 +399,7 @@ func TestFailingSessionSummariesAreListedByCause(t *testing.T) {
 // session is not counted as waiting on any page.
 func TestParkedSessionSummariesAreRetriedAndNotCountedAsWaiting(t *testing.T) {
 	ctx := context.Background()
-	pool, err := pgxpool.New(ctx, testdb.URL(t, "adminui_failures"))
+	pool, err := pgxpool.New(ctx, testdb.URL(t, "adminui"))
 	require.NoError(t, err)
 	t.Cleanup(pool.Close)
 	seedSessionSummaries(t, pool)

@@ -22,6 +22,7 @@ import (
 const schemaGoldenPath = "testdata/schema.golden.txt"
 
 func TestBaselineSchemaMatchesGolden(t *testing.T) {
+	t.Parallel()
 	dbURL := emptyDatabase(t)
 	conn, err := pgx.Connect(t.Context(), dbURL)
 	require.NoError(t, err)

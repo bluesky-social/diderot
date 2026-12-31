@@ -363,7 +363,7 @@ func TestModelDetailShowsWhereEachFactCameFrom(t *testing.T) {
 func TestTheLeaderRaisesAModelsRetirementOutsideThePages(t *testing.T) {
 	dayBefore := time.Date(2026, 11, 18, 20, 0, 0, 0, time.UTC)
 	catalog := factsCatalog(t, dayBefore, gatewayListing())
-	pool, err := pgxpool.New(t.Context(), testdb.URL(t, "cmd_model_attention"))
+	pool, err := pgxpool.New(t.Context(), testdb.URL(t, "cmd_diderot"))
 	require.NoError(t, err)
 	t.Cleanup(pool.Close)
 	_, err = pool.Exec(t.Context(), `DELETE FROM connector_settings WHERE connector = 'models'`)

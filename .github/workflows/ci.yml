@@ -35,7 +35,9 @@ jobs:
         ports:
           - 15432:5432
         # The runner waits for this health check before the first step.
+        # Mount PGDATA on tmpfs so ephemeral test databases skip disk fsyncs.
         options: >-
+          --mount type=tmpfs,destination=/var/lib/postgresql,tmpfs-size=2g
           --health-cmd "pg_isready -U diderot -d diderot"
           --health-interval 5s
           --health-timeout 5s
@@ -55,11 +57,27 @@ jobs:
           # workflow's govulncheck job fills first with its own small cache,
           # so every job sharing it compiled from cold. Cache per job instead.
           cache: false
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - name: Cache Go modules
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/go/pkg/mod
+          key: go-mod-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go.sum') }}
+          restore-keys: go-mod-${{ runner.os }}-${{ runner.arch }}-
+      - name: Cache Go build
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/go-build
-          key: go-build-${{ runner.os }}-${{ github.job }}-${{ hashFiles('go.sum') }}
-          restore-keys: go-build-${{ runner.os }}-${{ github.job }}-
+          key: go-build-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-${{ hashFiles('go.mod', 'go.sum') }}
+          restore-keys: go-build-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-
+      - name: Tune ephemeral test Postgres
+        # Mirror compose.yaml's synchronous_commit=off on the ephemeral CI DB.
+        # Each statement uses its own -c because ALTER SYSTEM cannot run inside
+        # the implicit transaction block PostgreSQL creates for a multi-statement -c.
+        run: |
+          docker exec "${{ job.services.postgres.id }}" psql -U diderot -d diderot -v ON_ERROR_STOP=1 \
+            -c 'ALTER SYSTEM SET synchronous_commit = off;' \
+            -c 'ALTER SYSTEM SET full_page_writes = off;' \
+            -c 'SELECT pg_reload_conf();'
       - name: Wait for qdrant
         # The image has no health check, so poll the gRPC port. Bound at ~30s.
         run: |
@@ -108,11 +126,18 @@ jobs:
         with:
           go-version-file: go.mod
           cache: false # per-job cache below; see the test job
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - name: Cache Go modules
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/go/pkg/mod
+          key: go-mod-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go.sum') }}
+          restore-keys: go-mod-${{ runner.os }}-${{ runner.arch }}-
+      - name: Cache Go build
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/go-build
-          key: go-build-${{ runner.os }}-${{ github.job }}-${{ hashFiles('go.sum') }}
-          restore-keys: go-build-${{ runner.os }}-${{ github.job }}-
+          key: go-build-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-${{ hashFiles('go.mod', 'go.sum') }}
+          restore-keys: go-build-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-
       - uses: golangci/golangci-lint-action@7ea8a6a1a5d2fe712d3dd4b2c555144a110eb5b6 # v10
         with:
           version: v2.16.0
@@ -130,11 +155,18 @@ jobs:
         with:
           go-version-file: go.mod
           cache: false # per-job cache below; see the test job
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - name: Cache Go modules
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/go/pkg/mod
+          key: go-mod-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go.sum') }}
+          restore-keys: go-mod-${{ runner.os }}-${{ runner.arch }}-
+      - name: Cache Go build
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/go-build
-          key: go-build-${{ runner.os }}-${{ github.job }}-${{ hashFiles('go.sum') }}
-          restore-keys: go-build-${{ runner.os }}-${{ github.job }}-
+          key: go-build-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-${{ hashFiles('go.mod', 'go.sum') }}
+          restore-keys: go-build-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-
       - run: mkdir -p bin && go build -o bin/ ./cmd/...
 
   # The release archives, built as a release builds them but published
@@ -152,7 +184,19 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with:
           go-version-file: go.mod
-          cache: false
+          cache: false # per-job cache below; see the test job
+      - name: Cache Go modules
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/go/pkg/mod
+          key: go-mod-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go.sum') }}
+          restore-keys: go-mod-${{ runner.os }}-${{ runner.arch }}-
+      - name: Cache Go build
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/go-build
+          key: go-build-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-${{ hashFiles('go.mod', 'go.sum') }}
+          restore-keys: go-build-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-
       - uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7
         with:
           distribution: goreleaser

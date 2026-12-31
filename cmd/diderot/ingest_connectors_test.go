@@ -104,7 +104,7 @@ func runSource(t *testing.T, src source.Source, deps source.Deps, resolved setti
 // TestNotionSourceRun: Run starts the sync worker against the configured
 // secret, lends the image fetcher while it runs, and stops on cancel.
 func TestNotionSourceRun(t *testing.T) {
-	pool := ingestTestPool(t, "cmd_notion_connector")
+	pool := ingestTestPool(t, "cmd_diderot")
 	fake := newFakeUpstream(t, func(r *http.Request) (int, any) {
 		if r.Header.Get("Authorization") != "Bearer notion-fixture" {
 			return http.StatusUnauthorized, map[string]any{}
@@ -147,7 +147,7 @@ func redirectedClient(t *testing.T, target string) *http.Client {
 // TestLinearSourceRun: Run starts the sync worker with the configured key
 // and stops on cancel; settings without usable credentials don't start it.
 func TestLinearSourceRun(t *testing.T) {
-	pool := ingestTestPool(t, "cmd_linear_connector")
+	pool := ingestTestPool(t, "cmd_diderot")
 	var issuesAsked atomic.Bool
 	fake := newFakeUpstream(t, func(r *http.Request) (int, any) {
 		if r.Header.Get("Authorization") != "linear-fixture" {
@@ -194,7 +194,7 @@ func (b *lockedBuffer) String() string {
 // the attachment fetcher while it runs, and starts a document worker exactly
 // when Zendesk's own Index documents setting is on.
 func TestZendeskSourceRun(t *testing.T) {
-	pool := ingestTestPool(t, "cmd_zendesk_connector")
+	pool := ingestTestPool(t, "cmd_diderot")
 	for _, docIngest := range []bool{false, true} {
 		fake := newFakeUpstream(t, func(r *http.Request) (int, any) {
 			switch r.URL.Path {
@@ -236,7 +236,7 @@ func testSessionIngest(t *testing.T, pool *pgxpool.Pool, cfg *config.Config) *se
 // TestSessionFeedSourceRun: Run reads the feed with the configured URL and
 // token and stops on cancel. With push ingest it never reads the feed.
 func TestSessionFeedSourceRun(t *testing.T) {
-	pool := ingestTestPool(t, "cmd_session_feed_connector")
+	pool := ingestTestPool(t, "cmd_diderot")
 	newFeed := func() *fakeUpstream {
 		return newFakeUpstream(t, func(r *http.Request) (int, any) {
 			if r.Header.Get("Authorization") != "Bearer feed-fixture" {
@@ -290,7 +290,7 @@ func TestSessionIngestRegisterFailsClosed(t *testing.T) {
 // enabled.
 func TestLiveSessionFeed(t *testing.T) {
 	ctx := context.Background()
-	pool := ingestTestPool(t, "cmd_live_session_feed")
+	pool := ingestTestPool(t, "cmd_diderot")
 	store := settings.NewStore(pool, discardLogger()).WithConnectors(settings.NewRegistry(sessionfeed.Connector{}), settings.Secrets{
 		Env: map[string]string{settings.EnvName(sessionfeed.ConnectorName, sessionfeed.FieldToken): "feed-fixture"},
 	})

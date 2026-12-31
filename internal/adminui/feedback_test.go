@@ -107,7 +107,7 @@ type feedbackFixture struct {
 func newFeedbackFixture(t *testing.T) feedbackFixture {
 	t.Helper()
 	ctx := t.Context()
-	pool, err := pgxpool.New(ctx, testdb.URL(t, "adminui_feedback"))
+	pool, err := pgxpool.New(ctx, testdb.URL(t, "adminui"))
 	require.NoError(t, err)
 	t.Cleanup(pool.Close)
 	_, err = pool.Exec(ctx, `TRUNCATE ask_sessions, slack_users, slack_channel_info RESTART IDENTITY CASCADE`)
