@@ -1,5 +1,17 @@
 # Changelog
 
+## [1.2.4](https://github.com/bluesky-social/diderot/compare/v1.2.3...v1.2.4) (2026-12-31)
+
+
+### Bug Fixes
+
+* repair bugs, hot-path performance, and documentation accuracy ([#67](https://github.com/bluesky-social/diderot/issues/67)) ([f24d4a8](https://github.com/bluesky-social/diderot/commit/f24d4a8440091683103c34a080ee7f1b87549187))
+
+
+### Performance Improvements
+
+* **ci:** speed up testdb resets, migrations, replica tests, and CI caching ([#65](https://github.com/bluesky-social/diderot/issues/65)) ([3197e85](https://github.com/bluesky-social/diderot/commit/3197e85c1900e62335988270e9fbc40bb97f19a5))
+
 ## [1.2.3](https://github.com/bluesky-social/diderot/compare/v1.2.2...v1.2.3) (2026-12-29)
 
 
