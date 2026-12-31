@@ -66,9 +66,8 @@ just run diderot ui-dev
 # personal session page: http://127.0.0.1:8082/sessions
 ```
 
-`diderot --help` leaves out `ui-dev`, like the other tools for developing
-Diderot (`session-dev`); they run when typed. The fixture server's synthetic
-fixture is
+`ui-dev` and `session-dev` are hidden from `diderot --help`, but run when
+invoked directly. The fixture server's synthetic fixture is
 [`internal/adminui/testdata/ui-dev.json`](internal/adminui/testdata/ui-dev.json).
 The server rereads it on every request, so HTML, CSS, JavaScript, and fixture
 edits appear on refresh. The fixture links Ask, source, report,
@@ -77,8 +76,9 @@ calls and results, malformed blocks, failures, usage, and overflow. The
 per-session privacy actions work in memory, so the whole form and CSRF flow
 can be developed locally; every other mutation is disabled. `ui-dev` binds to
 loopback; `--fixture` loads another redacted fixture and `--listen` picks the
-address. A test rejects common secret markers in the committed fixture, and
-any email address or web address in it that is not a placeholder or a public
+address. `internal/adminui/dev_test.go` rejects common secret markers in the
+committed fixture, as well as any email or web address that is not a
+placeholder domain (such as `example.com` or `example.test`) or a public
 service.
 
 ## Private session fixtures

@@ -99,6 +99,7 @@ Fixed facts about the source:
 | `ResultNoun` | The progress line's name for one of its results, as in "Loaded source context from Linear". |
 | `ToolDescription` | One line saying what its events are. It becomes part of the model's tool surface: the `retrieve` and `list` tools' `sources` descriptions and the source's line in `{{SOURCES}}`. Write it for a model choosing where to search. |
 | `ActorRole`, `IdentityNamespace` | How its events' stored actors are projected into the identity contract (`internal/identity`): what the actor did (`identity.RoleIssueCreator`, ...), and the namespace of the actor's ID in the source. Set both, or neither for a source whose events have no actor. |
+| `Threads` | Whether the source's events form conversations (threads or channels). When true, search results include thread metadata and `expand` reads the surrounding conversation. |
 
 `source.NewRegistry` panics on a missing title, result noun, summary, or tool
 description, on a description that is not one trimmed line, on only one of
@@ -150,16 +151,19 @@ returns `source.ErrNoState`.
 
 ## Optional interfaces
 
-The server finds these by type assertion. Each drives one piece of shared
-UI, so a source never needs code outside its package for them.
+The server finds these by type assertion. `StatusReporter` and `Backfiller`
+use shared UI without extra code outside the source package; `SectionProvider`
+requires an admin UI section loader and template in `internal/adminui`;
+`ScopeGranter` extends authorization; and `ChannelFinder` resolves channel
+filters for `list`.
 
 - **`StatusReporter`**: `Status(ctx, deps) (settings.Status, error)` fills
   the Status section of the source's page: rows of facts such as "Last sync
-  2m ago", a note under them, and `Waiting`, a sentence at the top of the page
-  saying what keeps the enabled source from working, which also marks it as
-  needing attention on the connectors list. It runs on whichever
-  replica serves the page, so read what it shows from `Deps.State` or the
-  database, never from memory in `Run`.
+  2m ago", a note under them, and `Waiting`, a status banner shown at the top
+  of the connector page explaining why an enabled source is blocked (when
+  non-empty, the connector is also marked as needing attention on the
+  Connectors list). It runs on whichever replica serves the page, so read what
+  it shows from `Deps.State` or the database, never from memory in `Run`.
 - **`Backfiller`**: `Backfill()` describes a request to re-read what the
   source indexes, and `RequestBackfill(ctx, deps, args)` records one for
   `Run` to work through. The page's backfill form requests it. Its
@@ -168,6 +172,11 @@ UI, so a source never needs code outside its package for them.
   admin UI renders itself, for a source whose management is more than rows,
   such as Slack's channels. It needs a template in `internal/adminui`,
   so most sources should use status rows instead.
+- **`ScopeGranter`**: `GrantScopes(ctx, deps, scopes) ([]string, error)` lets
+  a source grant additional source-specific scopes (such as
+  `discord-channel:<id>`) based on the caller's existing scopes.
+- **`ChannelFinder`**: `FindChannels(ctx, deps, entry) ([]Channel, error)`
+  resolves channel names or IDs for the `list` tool's `channels` filter.
 
 ## Rules
 
@@ -183,8 +192,10 @@ the narrowest scope that is true for every event:
 - `events.ScopeUnstamped` when the right scope can't be determined: the
   event is stored and nobody can read it.
 
-A narrower scope that a policy grants to some groups, as Zendesk's
-`corpus:zendesk` is, needs support in `internal/authorization` as well.
+Any valid `corpus:<name>` scope (such as `corpus:zendesk`) can be granted to
+groups in the YAML authorization policy without code changes in
+`internal/authorization`. Implement `ScopeGranter` if your source maps
+per-channel scopes onto a policy grant.
 
 ### Writes and deletes
 
@@ -200,7 +211,7 @@ everything, and deleting what it did not see deletes the corpus. Be wary of
 an empty answer, too: an empty listing is more often an outage, a revoked
 permission, or a missing mount than everything deleted.
 
-### Never keep what you were lent
+### Release borrowed resources on exit
 
 `Run`'s context ending means everything it was handed is about to be
 replaced. Release what you lent through `Deps.Files` (call the function it
@@ -312,9 +323,9 @@ package is the registration line, its configuration row, and the goldens.
 an interval under a minute and a base URL that is not http or https; it
 returns `settings.FieldErrors`, so each message appears under its field.
 
-The folder is not a field. It comes from `DIDEROT_MARKDOWN_DIR`, which the
-package reads where it needs it (`Test`, `Run`, `Status`), so only whoever
-deploys Diderot decides what it can read.
+The folder path comes from `DIDEROT_MARKDOWN_DIR` (read in `Test`, `Run`, and
+`Status`) rather than an admin UI field, so only the deployment operator
+controls which directory Diderot can read.
 
 `Test` reads the variable and reports two checks: **Folder** (set, and opens)
 and **Markdown files** (how many it found, or why none count). It lists the

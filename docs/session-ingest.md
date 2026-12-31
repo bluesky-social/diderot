@@ -229,30 +229,29 @@ push. They cannot run together, and a session written by one source can
 never be updated by the other. The source, the revision key, and the push
 limits are set under [Agent sessions](configuration.md#agent-sessions).
 
-A feed page can still name a session_id whose binding belongs to push (a
-database that ran push and was later switched to the feed, or a rolling
-deploy that mixes the two), or a row whose own data fails validation before
-it ever reaches the database (an empty owner, a malformed source-timestamp pair, a NUL
-byte or invalid UTF-8 in a text field, an oversized session_id/owner/
-client, a record or user-turn count outside the database column's range).
-Each such refusal depends only on that one change, so it never clears on
-retry: the drain logs and skips just that one change — `reason` is
-`writer_conflict`, `invalid_scope`, or `malformed_row` in both the log line
-and the `diderot_sessioningest_feed_changes_skipped_total` counter (the
-binding check also recognizes a `format_conflict`, but the feed always
-binds the same format, so a push-held binding fails the writer check
-first and the feed can never actually produce one) — and still commits
-the rest of the page and advances the cursor past it, so one bad
-session_id or row never stalls ingestion for every owner.
+A feed page can still contain a `session_id` whose binding belongs to push
+(for example, after switching a database from push to the feed, or during a
+mixed rolling deploy), or a row that fails validation before reaching the
+database (an empty owner, a malformed source-timestamp pair, a NUL byte or
+invalid UTF-8 in a text field, an oversized `session_id`/`owner`/`client`, or
+a record/user-turn count out of range). Because those failures are permanent
+for that change, the drain logs and skips only that change, commits the rest
+of the page, and advances the cursor past it so one bad row never stalls
+ingestion. Both the log line and the
+`diderot_sessioningest_feed_changes_skipped_total` counter record one of:
 
-The written invariant still stands: push never touches a feed session, and
-the feed never takes over a push session. A `writer_conflict` skip means
-exactly that invariant held. Deciding that a
-given session's binding is wrong and should move to the other writer is a
-deliberate operator call outside what this skip does — its row cascades to
-that writer's own state (e.g. deleting a push binding deletes that
-session's `session_push_chunks`/`session_push_blobs`/`session_push_revisions`),
-so it is not something to do routinely from this log line alone.
+- `writer_conflict`: the `session_id` is already bound to `push` (the binding
+  check also recognizes `format_conflict`, though the feed always uses one
+  format so a push-held binding fails the writer check first).
+- `invalid_scope`: the resolved visibility scope is invalid for the owner.
+- `malformed_row`: the change failed field or range validation.
+
+Push never modifies a feed session, and the feed never takes over a push
+session; a `writer_conflict` skip means that invariant held. Moving a session
+to the other writer requires manual database intervention and is destructive:
+deleting a push binding cascades to `session_push_chunks`,
+`session_push_blobs`, and `session_push_revisions`. Do not delete bindings
+routinely in response to `writer_conflict` logs.
 
 ## The session feed
 
@@ -328,7 +327,8 @@ not all at once.
 
 The map model reads a chunk in a lean form of its records. The stored
 records, the chunks, and what `expand` returns keep every record whole; only
-the request is smaller, and only by what carries nothing to summarize:
+the prompt sent to the map model is trimmed, omitting metadata and repeated
+boilerplate that do not affect summarization:
 
 | In each record | The map model reads |
 |---|---|
@@ -367,9 +367,9 @@ revision waiting is left to its next summary, which reads the repaired text.
 A session revision that fails indexing leaves the oldest-first batch instead
 of re-occupying it every tick. It is tried five times in all, the same
 budget an image caption or a document gets: after a failure it waits 10
-minutes, then 20, 40 and 80, and the fifth failure parks it. Nothing tries a
-parked revision again until the session changes or an administrator retries
-it, so a session the model refuses is not sent to it for ever. A revision
+minutes, then 20, 40 and 80, and the fifth failure parks it. Nothing tries a parked revision again until the session changes or an
+administrator retries it, so a session the model repeatedly rejects is not
+retried indefinitely. A revision
 larger than `DIDEROT_SESSION_INGEST_MAX_REVISION_BYTES` is parked at once,
 because revisions are immutable; the feed rejects it before download when
 the feed's `content_bytes` already exceeds the cap. A revision with no

@@ -49,21 +49,20 @@ goes live in one step:
    this text in the draft** on an earlier version add to the same draft.
 2. Open **Draft**. It shows each change against the live text, line by
    line, and the text as the model receives it, with its variables filled
-   in. It also says what going live redoes: a change to the agent-session
-   summary prompts has each session summarized again the next time it
-   changes, and the page estimates that work from the sessions summarized
-   in the last seven days.
+   in. Changing the agent-session summary prompts causes each session to be
+   re-summarized the next time it is updated; the draft page estimates that
+   workload from the sessions summarized in the past seven days.
 3. Add a note saying what changed and why, and choose **Make the draft
    live**. Diderot stores the live catalog with the draft applied as one new
    release, activates it, and empties the draft. Conversations that start
    from then on use it.
 
-Each save, discard, and making live applies only to what its page showed.
-If someone else changed the draft or the live prompts in the meantime,
-nothing changes and the page says so: a prompt's page keeps your text so you
-can copy it, and the draft page asks you to look again. If the live text of
-a prompt changes after its change was saved to the draft (someone made an
-older version live), that change is marked out of date and the draft cannot
+All draft mutations use optimistic concurrency control. If another
+administrator modifies the draft or publishes a release while you are editing,
+your action is rejected: the prompt editor preserves your unsaved text so you
+can copy it, and the draft page prompts you to reload and review. If the live
+text of a prompt changes after its change was saved to the draft (someone made
+an older version live), that change is marked out of date and the draft cannot
 go live until you save it again or discard it.
 
 **Discard this change** on a prompt's page drops its change from the draft;
@@ -118,8 +117,9 @@ request:
 | `{{GRAFANA_DATASOURCES}}` | One line naming the Grafana datasources the observability investigator's queries always use, from the **Datasources** pinned on the Grafana [tool connection](mcp-servers.md#kinds). Empty when none is pinned. The example's Grafana rules begin with it. |
 
 A connector field can be a variable; its connector page says so. A secret
-never is. While its connector is disabled, a variable has the field's
-default, usually empty, so word prompts to survive that.
+never is. When its connector is disabled, a variable falls back to the field's
+default (usually empty), so write prompts that still read naturally when those
+values are blank.
 
 The list is fixed. Saving a prompt that uses any other
 placeholder fails, including near-misses such as `{{ ORG_NAME }}` or

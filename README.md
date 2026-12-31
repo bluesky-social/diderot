@@ -2,10 +2,11 @@
 
 Diderot answers questions about what your organization has written down. It
 ingests Slack, Discord, coding-agent sessions, Notion, Linear, Zendesk, and
-folders of Markdown files into one Postgres event log, embeds everything into Qdrant, and runs an agent that
-searches that corpus and answers with citations: in Slack, and as an MCP
-server for your own agents and tools. You run one server, and administer it
-in the browser at `/admin`.
+folders of Markdown files into one Postgres event log, embeds everything into
+Qdrant, and runs an agent that searches that corpus and answers with citations:
+in Slack, in Discord, over the HTTP API, and as an MCP server for your own
+agents and tools. You run one server and administer it in the browser at
+`/admin`.
 
 Retrieval is vector-only: the question is embedded, Qdrant returns the nearest
 chunks the caller is allowed to see, and results are deduplicated per event.
@@ -30,18 +31,19 @@ There is no reranker and no keyword index.
   grants groups access to restricted content. Every search is filtered to the
   caller's scopes.
 - **Ask.** An agent that calls `retrieve`, `list`, and `expand` over the
-  corpus and answers with inline citations. Mention `@diderot` in a Slack
-  channel (each thread is one conversation) or DM it, or use the MCP `ask`
-  tool or the HTTP API. Optional tools: web search (Tavily), code search
-  (Sourcebot), and the read-only tools of any MCP servers you configure
-  (deployment history, say), on Ask itself or on a delegated observability
-  investigator.
+  corpus and answers with inline citations. Mention `@diderot` in Slack or
+  Discord, DM it, use `/ask` in Discord, or call the MCP `ask` tool or HTTP
+  API. Slack keeps one conversation per thread; Discord also keys sessions by
+  audience access. Optional tools include web search (Tavily), code search
+  (Sourcebot), and allowlisted tools from configured MCP servers (generic
+  connections can serve Ask, its delegated observability investigator, or
+  both; Grafana and Sentry connections serve only the investigator).
 - **MCP server.** `retrieve`, `list`, `expand`, `attachment`, and `ask` for
   your own agents at `/mcp`, on every install, with the same bearer token the
   HTTP API takes.
-- **Slack extras.** Thread-summary message shortcuts, scheduled reports
-  delivered to Slack, and optional investigations of PagerDuty alerts posted in
-  the alert's thread.
+- **Chat extras.** Thread-summary commands in Slack and Discord, scheduled
+  reports delivered to Slack, and optional investigations of PagerDuty alerts
+  posted in the alert's Slack thread.
 - **Any model provider.** Add OpenAI, Anthropic, or any OpenAI-compatible
   endpoint (a gateway, a local vLLM or Ollama) in the admin UI; Diderot
   lists its models, and each job (embeddings, Ask, summaries, captions,
@@ -101,10 +103,10 @@ documentation.
 Docker Compose, or [in production](docs/production.md) from the container
 image.
 
-**Use** it from Slack (`@diderot`, or a DM) and over MCP. On your own
-machine, the [`diderot` command](docs/cli.md) connects your coding agents
-(Claude Code, Codex, Cursor, OpenCode, Pi) to a server, installs the agent
-skill, and asks questions from the shell:
+**Use** it from Slack (`@diderot` or DM), Discord (mention, DM, or `/ask`),
+MCP, or the HTTP API. On your own machine, the [`diderot` command](docs/cli.md)
+connects your coding agents (Claude Code, Codex, Cursor, OpenCode, Pi) to a
+server, installs the agent skill, and asks questions from the shell:
 
 ```sh
 diderot setup https://diderot.example.com --harness claude-code
@@ -116,8 +118,8 @@ token the server accepts (step 5 of the
 [quickstart](docs/quickstart.md#from-zero-to-a-first-answer)).
 
 Its tools are `retrieve` (semantic search), `list` (enumeration by source,
-person, Slack channel, and time), `expand` (the fuller source behind one
-hit, and its attachments), `attachment` (one image or document), and `ask`
+person, Slack or Discord channel, and time), `expand` (the fuller source behind
+one hit, and its attachments), `attachment` (one image or document), and `ask`
 (a cited answer; pass its `session_id` back to ask a follow-up). The same
 token works on the plain HTTP API: `POST /v1/ask`, `/v1/retrieve`,
 `/v1/list`, and `/v1/expand-chunk`.
@@ -146,7 +148,7 @@ own configuration.
 | `diderot serve` | Runs the server: the API, `/mcp`, the admin UI, and every background worker. It applies pending database migrations as it starts. | Always; it is the container's command. |
 | `diderot probe <healthz\|readyz>` | Asks the local server whether it is up, or ready, and exits non-zero if not. | As a container health check or a Kubernetes exec probe ([production](docs/production.md)). |
 | `diderot qdrant-audit` | Compares the vector index with the database and queues what is missing or wrong for the server's workers to repair. | After changing the embedding model, restoring a backup, or losing the Qdrant volume. |
-| `diderot reset-admin` | Turns the bootstrap admin sign-in (`admin` / `admin`) back on. | When no administrator can sign in any more. Turn it off again from the setup checklist. |
+| `diderot reset-admin` | Re-enables the bootstrap admin (`admin` / `admin`) across all replicas. | When all administrators are locked out: first restrict browser access to the recovering operator, then follow [Locked out](docs/setup.md#locked-out) to restore another administrator and disable bootstrap sign-in before reopening access. |
 
 Two more commands, `ui-dev` and `session-dev`, serve parts of the UI from
 fixtures for people working on Diderot itself

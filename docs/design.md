@@ -147,10 +147,10 @@ the replica's Ask for its Ask model, waiting while the replica builds it,
 and builds the title, embedder, and caption workers, push ingest's worker,
 scheduled reports, the connector supervisor, and the scope and Qdrant
 delete workers, and the re-embed worker, all under one worker supervisor.
-While they run, the term lends itself (its models, its Ask, and session
-ingest) to the Slack and session feed sources. Once every worker has
-stopped, it takes that back and lets its Ask go, so the next term starts
-from nothing.
+While they run, the leader term exposes its models, Ask service, and session
+ingest handle to the Slack, Discord, and session feed connectors. When the
+term ends, it waits for every worker to stop and clears those handles before
+the next term starts.
 
 A **re-embed** is requested on any replica and run by the leader. The
 request is a queued `admin_jobs` row (`internal/reembed/job.go`), one at a
@@ -236,6 +236,7 @@ and author context to be found:
 | Source | Prefix |
 |---|---|
 | Slack | Channel name, an excerpt of the thread root for replies, and `by @<actor>` when the author resolves. At most 250 runes (`internal/connector/slack/prefix.go`). |
+| Discord | `Discord <channel/thread title> in <server name>` (`internal/connector/discord/render.go`). |
 | Notion | Page title and preface. |
 | agent_session | The summary's context hint, or `session <id> records [start,end)` for record chunks (`internal/sessioningest/publish.go`). |
 
@@ -379,29 +380,32 @@ an administrator has paused them with the switch on the same page.
   progress before its sync starts; Notion already starts discovery over
   when its integration changes. The older sources' cursors stay in their
   own tables.
-- **Optional interfaces** give every source the same page:
-  a `StatusReporter` (source or automation) says what it waits for and
-  shows status rows (Notion, Linear, Zendesk, the session feed, the
-  Markdown folder; PagerDuty's wait); a `Backfiller` describes a backfill with optional text
-  arguments and records a request for its Run (Notion's walk, Linear's
-  issues, Zendesk's tickets and articles), which the page's form
-  requests; a `SectionProvider` names a section of its own that the
-  admin UI renders (Slack's channel counts, with the channels on a page of
-  their own; Notion's managed roots).
+- **Optional interfaces** give every source the same page and tool hooks:
+  `StatusReporter` (source or automation) reports status rows and any blocking
+  banner (Notion, Linear, Zendesk, Discord, session feed, Markdown folder;
+  PagerDuty's wait); `Backfiller` describes a backfill with optional text
+  arguments and records a request for its Run (Notion's walk, Linear's issues,
+  Zendesk's tickets and articles, Discord's channels); `SectionProvider` names
+  a custom admin UI section (Slack's channel counts, Notion's managed roots,
+  Discord's servers and channels); `ScopeGranter` lets a source grant
+  source-specific scopes from a caller's scopes (Discord); and `ChannelFinder`
+  resolves channels for `list`'s `channels` filter (Discord).
 - **Each Run** holds every worker of its source. Notion's, Linear's, and
-  Zendesk's live in their connector packages; Slack's and the session
-  feed's in `cmd/diderot`, with what the leader term lends them. Notion's
-  holds the sync worker (discovery, the daily walk of the
-  managed roots, backfills); Linear's the sync worker (incremental sync, the
-  private-team sweep, the daily reconcile, backfills); Zendesk's the sync
-  worker and, while its own **Index documents** is on, a document worker for
-  Zendesk attachments; the session feed's the session ingest worker reading
-  the feed; the Markdown folder's its scan; Discord's the directory read,
-  the control loop that acts on the chosen channels, the tail and daily
-  re-read, and the gateway. Notion, Zendesk and Discord lend their image fetchers to the caption
-  worker, which claims a source's images only while its fetcher is lent.
-  Push ingest (`DIDEROT_SESSION_INGEST_SOURCE=push`) runs its session ingest
-  worker without a connector.
+  Zendesk's live in their connector packages; Slack's, Discord's, and the
+  session feed's are wrapped in `cmd/diderot` so the leader term can pass them
+  its Ask, model, and session-ingest handles. Notion's runs the sync worker
+  (discovery, daily walk of managed roots, backfills); Linear's runs the sync
+  worker (incremental sync, private-team sweep, daily reconcile, backfills);
+  Zendesk's runs the sync worker and, while **Index documents** is on, a
+  document worker for Zendesk attachments; the session feed's runs the session
+  ingest worker reading the feed; the Markdown folder's runs its scan;
+  Discord's runs the directory read, chosen-channel control loop, tail and
+  daily re-reads, gateway (including Ask and thread summaries), and, while
+  **Index documents** is on, a document worker for Discord attachments. Notion,
+  Zendesk, and Discord lend their image fetchers to the caption worker, which
+  claims a source's images only while its fetcher is lent. Push ingest
+  (`DIDEROT_SESSION_INGEST_SOURCE=push`) runs its session ingest worker without
+  a connector.
 - **Each tool** implements `asktool.Tool`: its title and setup step, and the
   Ask tools it gives over its connector's cached settings
   (`cmd/diderot/tools.go`). Ask registers every tool's tools once per leader
@@ -561,28 +565,28 @@ none, ranks each source on its own: one grouped Qdrant query returns the
 best points of every source, and the result is the top K events of each
 (**default 5, at most 10**), best first overall. Ranked together, the
 sources with the most events take every place, and a page or an issue that
-answers the question is never returned. So the search that needs no choice
-of source is also the one that covers every source, and Ask begins with it.
-Each of Ask's `retrieve` results also lists, as `not_searched`, the
-sources no search of the turn has covered yet, so that "not found" is
-never said with a source unsearched.
+answers the question is never returned. An unfiltered search therefore covers every source fairly, which is why Ask
+begins with one. Each of Ask's `retrieve` results also includes a
+`not_searched` list of sources not yet queried in the current turn,
+discouraging premature "not found" answers.
 
 There is no reranking, no recency weighting, and no lexical leg.
 
 ### `list` (`internal/retrieve/list.go`)
 
-Filter-only enumeration (source, actor, Slack channel, time range), newest
-first, paged by a cursor over `(occurred_at, id)`. It handles "list every X
-today" questions, where cosine ranking would silently drop rows that do not
-match the question's wording.
+Filter-only enumeration (source, actor, Slack or Discord channel, time range),
+newest first, paged by a cursor over `(occurred_at, id)`. It handles "list
+every X today" questions, where cosine ranking would silently drop rows that
+do not match the question's wording.
 
 The channel filter is how a channel's history is read: "what was said in
-#incidents between T1 and T2". An entry is a channel name, ID, or archive
-URL; names resolve through `slack_channel_info`. Every Slack channel message
+#incidents between T1 and T2". An entry is a channel name, ID, or Slack
+archive URL; names resolve through `slack_channel_info` and any source
+implementing `source.ChannelFinder` (Discord). Every Slack channel message
 is scoped `slack-channel:<id>`, so a channel is readable exactly when the
 caller's scopes hold that scope, and one that is not fails the call with the
-same error as a channel that does not exist. With a channel set, the range,
-cursor, and order read `slack_message_details`, whose
+same error as a channel that does not exist. With a Slack channel set, the
+range, cursor, and order read `slack_message_details`, whose
 `(channel_id, occurred_at DESC, event_id DESC)` index makes a busy channel's
 range an index scan. Replies are marked `is_reply`.
 
@@ -664,7 +668,7 @@ built on CloudWeGo Eino (`internal/ask`). It calls the configured model
 through its native protocol, Anthropic Messages or OpenAI Responses, as its
 test on the Models page found.
 
-Tools, each registered only when its dependency is configured:
+Tools available to Ask:
 
 | Tool | Corpus |
 |---|---|
@@ -723,18 +727,21 @@ request is sent (`internal/ask/tool_strict.go`), not tool by tool.
 
 **Setup gate.** The `org` row of `connector_settings` holds the
 organization's name and the install's state. Until an administrator goes live
-([Setup](setup.md)), Ask admits administrators only on `/v1/ask` and the MCP
-`ask` tool, Slack answers every mention with a setup notice, and scheduled
-reports and PagerDuty investigations wait; one function
-(`settings.Store.AskAllowed`) decides at each entry. Every replica caches
-the row and polls its version every 15 seconds. `web_search`'s description
-carries `{{ORG_NAME}}`, which a middleware fills on each model call from the
-name the turn read, so a saved name applies without a restart.
+([Setup](setup.md)), `settings.Store.AskAllowed` restricts `/v1/ask` and the
+MCP `ask` tool to administrators, makes Slack answer mentions with a setup
+notice, and pauses scheduled reports and PagerDuty investigations (Discord Ask
+currently does not check this gate). Every replica caches the row and polls
+its version every 15 seconds. `web_search`'s description carries
+`{{ORG_NAME}}`, which a middleware fills on each model call from the name the
+turn read, so a saved name applies without a restart.
 
-**Sessions.** A Slack thread is one session (`ask_slack_sessions`), and a
-one-to-one DM is one session per user. Follow-up turns replay the persisted
-agent history (`ask_messages`, `ask_tool_calls`), so the model sees earlier
-questions, tool calls, and answers.
+**Sessions.** Slack and Discord store chat sessions in `ask_slack_sessions`.
+In Slack, a thread is one session and a one-to-one DM is one session per
+user. Discord also keys each thread or DM by a hash of the audience's
+effective scopes: unchanged scopes keep the same key, and restoring a previous
+scope set can resume its earlier conversation and history. Follow-up turns
+replay the persisted agent history (`ask_messages`, `ask_tool_calls`), so the
+model sees earlier questions, tool calls, and answers.
 
 **Prompts** (`internal/promptcatalog`). All model instruction text is one
 catalog stored in the database as immutable `prompt_releases`, with one
@@ -752,10 +759,9 @@ in on every model request. See [Prompts](prompts.md).
 Every replica builds its own Ask (`replicaAsk`) from the Ask model the
 settings name, and builds it again when a saved change alters that model:
 the model's client, its connections to the MCP servers, the tools, the
-prompt runtime, and the service. `/v1/ask`, its artifact route, and the MCP
-`ask` task run each turn on the build current as the turn starts; the
-leader term lends its build's service to Slack, scheduled reports, and
-PagerDuty investigations. A replaced build closes its MCP connections only
+prompt runtime, and the service. `/v1/ask`, its artifact route, and the MCP `ask` task run each turn on the
+build current as the turn starts; the leader term lends its build's service to
+Slack, Discord, scheduled reports, and PagerDuty investigations. A replaced build closes its MCP connections only
 once the turns that started on it have ended, so a turn finishes on the
 model and tools it started with. `/readyz` waits for the replica's first
 build.
@@ -911,10 +917,10 @@ beside the embedding in use: the leader's embedder writes to the filling
 collection, and each replica's search keeps the one it has (or stays off,
 when there was none), so search never reads a collection that is not full.
 Each chunk records the collection its vector is in
-(`event_chunks.embedded_collection`); at the start of every leader term that
-fills a collection, the chunks not recorded in it are marked for the
-embedder, in batches, so one an earlier leader embedded elsewhere meanwhile
-is caught by the next term. Once no chunk waits, the leader makes `filling`
+(`event_chunks.embedded_collection`). At the start of each leader term while
+a fill is in progress, any chunks whose `embedded_collection` does not match
+the target collection are queued for embedding in batches, ensuring chunks
+embedded into the old collection during a leadership change are caught. Once no chunk waits, the leader makes `filling`
 the embedding, which moves every replica's search. Postgres stays the
 authority on scope and deletion while the old collection serves, so a
 vector there that should no longer be found is dropped when its row is
@@ -939,10 +945,10 @@ address or key, or the entry's request fields (`boundModel.fingerprint`).
 **Published facts.** `internal/modelfacts` reads what is published about
 models: models.dev's `api.json`, and LiteLLM's model list for the
 retirement dates and embedding vector sizes models.dev has no field for.
-The leader fetches each once a day (`cmd/diderot/model_facts.go`), with a
-request that carries nothing about the deployment, and keeps it reduced to
-the fields Diderot uses in `source_state` (`models-catalog`); a list that
-can't be read keeps its last copy. `modelfacts.Catalog.Match` finds the
+Once a day, the leader fetches both public lists (`cmd/diderot/model_facts.go`)
+without sending deployment data, strips them to the fields Diderot uses, and
+stores them in `source_state` (`models-catalog`). If a fetch fails, the
+previous snapshot is kept. `modelfacts.Catalog.Match` finds the
 entry for a provider's model and never guesses: only an ID the catalog
 lists exactly, for the provider that serves the model or for its maker, is
 a match, and anything looser is a suggestion an administrator confirms on

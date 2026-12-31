@@ -14,9 +14,9 @@ Common rules:
 - Inline image bytes never reach a record. An image becomes
   `{"type":"image","media_type":…,"available":false}`.
 - Content a decoder does not recognize becomes a text notice and counts as a
-  warning record; it does not fail the document. A structured tool result
-  kept as JSON text has `data:` URLs and `data`/`base64`/`bytes` strings
-  replaced by a notice.
+  warning record; it does not fail the document. In structured tool results
+  serialized as JSON text, `data:` URLs and string values under `data`,
+  `base64`, or `bytes` keys are replaced with a placeholder notice.
 - A tool result whose call id was not emitted earlier fails the document.
 - Duplicate record ids fail the document.
 
@@ -24,9 +24,9 @@ Common rules:
 
 A session feed's sanitized NDJSON (Bsky Session v1). Line 1 is the envelope;
 each later line is one record with a contiguous `index` and a stable `id`
-(`native`). The session feed validates through `DecodePinned`, which pins
-`session_id` and `revision` and keeps the feed's historical acceptance
-(it does not check id uniqueness or tool pairing). `Decode` adds both.
+(`native`). The session feed calls `DecodePinned`, which validates `session_id` and
+`revision` while preserving legacy feed acceptance rules (skipping ID
+uniqueness and tool-pairing checks). `Decode` enforces both checks.
 
 ## `claude-code-jsonl` (decoder version 1)
 

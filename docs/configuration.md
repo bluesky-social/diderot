@@ -34,10 +34,10 @@ marked as such. Load them from your secret store rather than a committed file.
 
 Diderot's configuration and credentials live in the database with the other
 settings and are managed in the admin UI. A credential may instead come from
-the deployment's secret store, through one mechanism: a variable its page
-names (`DIDEROT_SLACK_BOT_TOKEN`, `DIDEROT_CONNECTION_<NAME>_TOKEN`), which,
-when set, is the field's value. Nobody hand-edits a file or types a variable
-name for anything the UI can own.
+the deployment's secret store via the variable named on its connector page
+(`DIDEROT_SLACK_BOT_TOKEN`, `DIDEROT_CONNECTION_<NAME>_TOKEN`, and so on).
+All product settings that the admin UI supports are managed in the UI rather
+than in config files or environment variables.
 
 A setting stays a deployment variable for one of two reasons:
 
@@ -192,7 +192,7 @@ static tokens in static mode ([auth](auth.md#local-sign-in)).
 
 | Variable | Default | Notes |
 |---|---|---|
-| `DIDEROT_BROWSER_AUTH` | trusted proxy | Empty or `trusted-proxy` reads identity headers from an authenticating proxy. `oidc` is the built-in OIDC sign-in, and proxy headers are then never read on browser routes. Must be unset with `DIDEROT_AUTH_MODE=none`. |
+| `DIDEROT_BROWSER_AUTH` | trusted proxy | `trusted-proxy` reads identity headers from an authenticating proxy (requiring `DIDEROT_TRUSTED_PROXY_CIDRS`); leaving it unset also permits local-only sign-in without `DIDEROT_TRUSTED_PROXY_CIDRS`. `oidc` enables the built-in OIDC sign-in and ignores proxy headers on browser routes. Must be unset with `DIDEROT_AUTH_MODE=none`. |
 | `DIDEROT_TRUSTED_PROXY_CIDRS` | none | Peers (CIDRs or bare IPs) whose identity headers are honored, matched against the connection's address, never `X-Forwarded-For`. Unset ignores identity headers entirely. **Required when** `DIDEROT_BROWSER_AUTH=trusted-proxy`. A `/0` prefix is refused. |
 | `DIDEROT_TRUSTED_PROXY_EMAIL_HEADER` | none | **Required when** `DIDEROT_TRUSTED_PROXY_CIDRS` is set. Header carrying the caller's email. |
 | `DIDEROT_TRUSTED_PROXY_GROUPS_HEADER` | none | Header carrying the caller's groups. |
@@ -200,7 +200,7 @@ static tokens in static mode ([auth](auth.md#local-sign-in)).
 | `DIDEROT_TRUSTED_PROXY_MCP_EMAIL_HEADER` | the email header | Header carrying the caller's email on `/mcp`, which usually arrives through an agent gateway rather than the browser proxy. |
 | `DIDEROT_BROWSER_OIDC_CLIENT_ID` | none | **Required when** `DIDEROT_BROWSER_AUTH=oidc`. A web client registered at `DIDEROT_OIDC_ISSUER` with redirect URI `DIDEROT_PUBLIC_URL/auth/callback`. |
 | `DIDEROT_BROWSER_OIDC_CLIENT_SECRET` | none | Secret. Empty for a public client. |
-| `DIDEROT_BROWSER_SESSION_KEYS` | none | Secret. Turns on the browser's own sign-in, in any auth mode except `none`, where it must be unset. **Required when** `DIDEROT_BROWSER_AUTH=oidc`; without it the bootstrap admin and static-token sign-in are unavailable. Space- or comma-separated base64 32-byte keys (`openssl rand -base64 32`). The first seals new cookies; all of them open existing ones. **Needs** `DIDEROT_PUBLIC_URL`. |
+| `DIDEROT_BROWSER_SESSION_KEYS` | none | Secret. Turns on the browser's own sign-in, in any auth mode except `none`, where it must be unset. **Required when** `DIDEROT_BROWSER_AUTH=oidc`; without it the bootstrap admin and static-token sign-in are unavailable. Space- or comma-separated base64 32-byte keys (`openssl rand -base64 32`). The first seals new cookies; all of them open existing ones. |
 | `DIDEROT_BROWSER_SESSION_KEYS_FILE` | none | A file holding the value of `DIDEROT_BROWSER_SESSION_KEYS`, read at startup, for keys mounted as a file. Set one or the other, not both. |
 | `DIDEROT_BROWSER_SESSION_TTL` | `12h` | Absolute session lifetime, at most `168h`. |
 | `DIDEROT_BROWSER_SESSION_IDLE_TIMEOUT` | `1h` | A session unused this long ends. At most the TTL. |
@@ -249,10 +249,11 @@ The MCP servers whose tools Ask calls, such as Grafana or Sentry, are
 
 Connectors configured in the admin UI (`/admin/connectors`) keep their
 settings in the database. Each secret, such as a Slack token, is either set
-by its variable below or pasted on the connector page. When the variable is
-set, it is used, and the page shows that the deployment sets it. A connector
-still runs only once it is enabled on its page. See [Slack app
-setup](slack-app.md) for a walkthrough.
+by its variable below (or in the connector's own section below for Notion,
+Linear, Zendesk, Discord, and Session feed) or pasted on the connector page.
+When the variable is set, it is used, and the page shows that the deployment
+sets it. A connector still runs only once it is enabled on its page. See
+[Slack app setup](slack-app.md) for a walkthrough.
 
 | Variable | Default | Notes |
 |---|---|---|
@@ -278,7 +279,8 @@ the operators to notify, and document ingest ([Slack app
 setup](slack-app.md)). Enabling it starts the Slack workers on the leader:
 live events over Socket Mode, history sync, `@diderot` mentions, DMs, and the
 thread-summary shortcuts. The shortcuts' model is chosen on the Models page;
-without a provider serving `chat`, they reply that they are not configured.
+without a model chosen for **Thread summaries**, they reply that they are not
+configured.
 
 ## Images and documents
 
@@ -407,14 +409,14 @@ ingest runs on its own, whether or not the connector is enabled.
 | Variable | Default | Notes |
 |---|---|---|
 | `DIDEROT_SESSION_INGEST_SOURCE` | `session_feed` | `session_feed` or `push`. Any other value stops startup. |
-| `DIDEROT_SESSION_PUSH_REVISION_KEY` | none | Secret. **Needed when** the source is `push`; at least 32 bytes. Keys the HMAC that mints revision tokens. |
+| `DIDEROT_SESSION_PUSH_REVISION_KEY` | none | Secret. **Required when** the source is `push`; at least 32 bytes. Keys the HMAC that mints revision tokens. |
 | `DIDEROT_SESSION_PUSH_MAX_DOCUMENT_BYTES` | `67108864` (64 MiB) | Largest pushed document after decompression. |
 | `DIDEROT_SESSION_PUSH_OWNER_QUOTA_BYTES` | `4294967296` (4 GiB) | Stored bytes per owner. Exceeding it gets 507. |
 | `DIDEROT_SESSION_PUSH_OWNER_QUOTA_REVISIONS` | `20000` | Stored revisions per owner. Exceeding it gets 507. |
 | `DIDEROT_SESSION_PUSH_MAX_CONCURRENT` | `8` | Pushes in flight across the process; excess requests get 503 with `Retry-After`. |
 | `DIDEROT_SESSION_PUSH_MAX_CONCURRENT_PER_OWNER` | `2` | Pushes in flight per owner; excess requests get 429 with `Retry-After`. |
 | `DIDEROT_SESSION_PUSH_MAX_INFLIGHT_BYTES` | `1073741824` (1 GiB) | Bytes buffered across in-flight pushes. |
-| `DIDEROT_SESSION_PUSH_SUPERSEDED_RETENTION` | `0` (keep) | How long superseded revisions are kept. Expanding a pruned revision returns a superseded note naming the current one. |
+| `DIDEROT_SESSION_PUSH_SUPERSEDED_RETENTION` | `0` (keep) | **Lenient.** How long superseded revisions are kept. Expanding a pruned revision returns a superseded note naming the current one. |
 | `DIDEROT_SESSION_FEED_TOKEN` | none | Secret. The Session feed connector's **Token**, used instead of a pasted one. A change takes effect when the server restarts. |
 | `DIDEROT_SESSION_INGEST_MAX_REVISION_BYTES` | none | **Needed when** the session feed is read. **Lenient.** Largest accepted session revision after decompression. Larger revisions are quarantined. |
 | `DIDEROT_SESSION_INGEST_POLICY_PATH` | built-in | YAML eligibility policy: a `sessionIngest` block with `include`, `exclude`, and `ownerOnly`. An invalid policy, or one that still has a `summarize` block, keeps the worker from starting. The file is read when the server starts; a changed policy is then applied to the sessions already seen, without reading the feed again ([Session ingest](session-ingest.md#when-the-eligibility-policy-changes)). |

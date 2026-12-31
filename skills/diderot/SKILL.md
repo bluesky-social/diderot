@@ -1,7 +1,7 @@
 ---
 name: diderot
 description: >-
-  Search your organization's corpus through Diderot: Slack, agent session summaries, Notion, Linear, Zendesk support tickets, and Markdown documents. Use it for engineering decisions ("what did we decide on X"), history ("how did we fix Z last time", "what's been happening with Y"), docs and runbooks, tickets, support reports, and team sentiment. ALSO use it whenever the user pastes a Slack archive URL (matching `https://[a-z0-9-]+\.slack\.com/archives/`) or refers to a Slack thread or channel ("this slack thread", "in #channel-name"): pass a message permalink to `retrieve`, read a channel's history with `list`, and fetch attachments with `expand` and `attachment`. Never WebFetch a Slack archive URL (auth wall).
+  Search your organization's corpus through Diderot: Slack, Discord, agent session summaries, Notion, Linear, Zendesk support tickets, and Markdown documents. Use it for engineering decisions ("what did we decide on X"), history ("how did we fix Z last time", "what's been happening with Y"), docs and runbooks, tickets, support reports, and team sentiment. ALSO use it whenever the user pastes a Slack archive URL (matching `https://[a-z0-9-]+\.slack\.com/archives/`) or refers to a Slack thread or channel ("this slack thread", "in #channel-name"): pass a message permalink to `retrieve`, read a channel's history with `list`, and fetch attachments with `expand` and `attachment`. Never WebFetch a Slack archive URL (auth wall).
 ---
 
 # Diderot
@@ -19,7 +19,7 @@ The `diderot` MCP server provides these tools, which most harnesses name
 | Tool | Use it for |
 |---|---|
 | `retrieve` | The most relevant chunks for a question (vector similarity, no reranking) |
-| `list` | Every event matching filters, newest first, unranked; a Slack channel's history over a time range |
+| `list` | Every event matching filters, newest first, unranked; a Slack or Discord channel's history over a time range |
 | `expand` | Fuller source context for one `event_id` from `retrieve` or `list`, with its attachments listed |
 | `attachment` | One attachment `expand` listed: the image, or the document's extracted text |
 | `ask` | A synthesized answer from Diderot's own agent, asynchronously |
@@ -49,6 +49,8 @@ index returns nothing.
 - `slack`: verbatim channel messages, plus messages sent to Diderot.
   Announcements, discussion, who said what. DMs between other people are never
   indexed, and channels the bot isn't in don't exist to Diderot.
+- `discord`: messages, threads, and forum posts from indexed Discord channels.
+  Visibility is configured per channel by an administrator.
 - `notion`: docs, specs, runbooks and handbooks. Database rows start with a
   `Database: <name> · Status: ...` line.
 - `linear`: one event per issue (`ENG-123: <title>`) with properties,
@@ -69,14 +71,16 @@ Omit `sources` when unsure; agreement across sources is worth having.
 ## retrieve
 
 ```json
-{"question":"why the ingest service switched its endpoint from http to https","sources":["agent_session","slack"],"top_k":20}
+{"question":"why the ingest service switched its endpoint from http to https","sources":["agent_session","slack"],"top_k":10}
 ```
 
 - Write the question with distinctive terms and context. One-word queries
   retrieve poorly.
-- `top_k` defaults to 20, maximum 50. Use 30-50 when recall matters
-  (sentiment, surveys) and 5-10 for a single fact. If relevant hits are still
-  arriving at the bottom, raise it.
+- With `sources` omitted or listing multiple sources, `retrieve` ranks each
+  source independently and returns up to `top_k` hits per source (default 5,
+  maximum 10). With a single source, `top_k` defaults to 20 (maximum 50): use
+  30–50 when recall matters (sentiment, surveys) and 5–10 for a single fact.
+  If relevant hits are still arriving at the bottom, raise it.
 - `actors` is case-sensitive and matches a canonical email or a source display
   name. Prefer the email: it matches the person's Slack messages and sessions
   in one filter.
@@ -90,7 +94,7 @@ Omit `sources` when unsure; agreement across sources is worth having.
   it, and don't treat `document_completeness: partial` as the whole file.
 - Explicit handles in the question (Slack message permalinks, Linear URLs,
   keys like `ENG-123` for indexed Linear teams, session UUIDs, `event_id: N`,
-  Zendesk URLs) are read exactly and come back under `references`, ahead of
+  `chunk_id: N`, Zendesk URLs) are read exactly and come back under `references`, ahead of
   the hits, each capped at 64 KiB (`truncated: true`). Pass a pasted handle to
   `retrieve` rather than guessing an `event_id`. If any of them can't be read
   for you, the whole call fails with "I couldn't access the referenced corpus
@@ -127,6 +131,8 @@ What comes back depends on the source:
 
 - Slack: the whole thread, or ±20 messages / ±30 minutes around a standalone
   message.
+- Discord: the thread or forum post (up to 200 messages), or ±15 surrounding
+  messages in the channel plus the message it replies to.
 - Agent session: the record slice behind the hit.
 - Notion: the full page. Linear: the full issue. Markdown: the whole file.
 - Zendesk: the ticket conversation or article.
@@ -141,8 +147,8 @@ Expand when the answer depends on more than the hit shows:
   such as an unclear "yeah exactly" or an answer in the replies. `list`
   content is cut at about 2 KiB, so expand a long message there too.
 
-Content is capped at 64 KiB (`truncated: true`). Zero to three expands per
-question is typical, not a limit.
+Content is capped at 64 KiB (`truncated: true`). Typically 0–3 `expand` calls
+are enough per question (there is no hard cap).
 
 ## ask
 
@@ -151,10 +157,10 @@ and the result arrives as a notification carrying `reply` and `session_id`;
 keep working in the meantime. To ask a follow-up in the same conversation,
 pass that `session_id` back with the new question. Use `ask` when the user
 wants Diderot's own answer, and check its citations the way you would a
-colleague's. Its agent may also have tools this server doesn't list, such as
-a deployment's change timeline, where the deployment connects them. Images
-the answer produced come back as resource links: read one with the MCP
-resource reader on its `uri`.
+colleague's. Ask may also have access to additional tools this server does not
+expose directly (such as web search, code search, or configured MCP servers
+like Grafana and Sentry). Images the answer produced come back as resource
+links: read one with the MCP resource reader on its `uri`.
 
 ## Slack channels, threads and files
 
@@ -172,7 +178,8 @@ Everything here reads Diderot's store, not live Slack.
   {"channels":["#incidents"],"occurred_after":"2026-11-10T00:00:00Z","occurred_before":"2026-11-11T00:00:00Z"}
   ```
 
-  A channel is a name (with or without `#`), an ID, or a channel URL.
+  A channel is a Slack or Discord channel name (with or without `#`), an ID,
+  or a Slack channel URL.
   Messages come newest first, 50 at most per call; a reply has `is_reply`
   and shares its root's `thread_id`. Keep passing `next_cursor` until none
   comes back to read the whole range. For a busy channel or a long range,
@@ -191,10 +198,10 @@ Everything here reads Diderot's store, not live Slack.
 
   An image comes back as an image you can look at; a document as its
   extracted `text`, continued by passing `next_offset` back as `offset`. A
-  `note` instead of content says why: the image is over 4 MB, the file isn't
-  stored yet, or the document isn't extracted yet. For the last two, tell
-  the user to retry shortly instead of looping. An entry without an `id` is
-  a file Diderot lists but doesn't hold.
+  `note` instead of content says why: the image exceeds 4 MiB, the file isn't
+  stored yet, or the document isn't extracted yet. If the file isn't stored or
+  extracted yet, tell the user to retry shortly instead of polling. Entries
+  without an `id` are listed for awareness but not stored by Diderot.
 - **Not found.** A channel `list` can't find, or an `event_id` or attachment
   that isn't accessible, means the bot was never invited to the channel, the
   message aged out, it arrived seconds ago, or you aren't allowed to see it.
@@ -204,8 +211,9 @@ Everything here reads Diderot's store, not live Slack.
 ## Conduct
 
 - Be faithful. Report mixed evidence as mixed, attribute by actor and date, and
-  cite only URLs that hits returned: Slack permalinks, agent-session links,
-  Notion pages, Linear issue keys, Zendesk tickets, change-timeline events.
+  cite only URLs that hits returned: Slack permalinks, Discord message links,
+  agent-session links, Notion pages, Linear issue keys, Zendesk tickets, or
+  Markdown document links.
 - Absence isn't evidence. Results cover only what the caller may see, indexing
   runs slightly behind, DMs and channels without the bot are missing, and an
   event you can't see looks exactly like one that doesn't exist (`expand`

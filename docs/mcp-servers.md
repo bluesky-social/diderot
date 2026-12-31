@@ -64,14 +64,17 @@ Ask calls a connection's tools with its credential on behalf of anyone who
 asks, so a ticked tool attaches only when one of these holds:
 
 - it is in the kind's reviewed read-only set;
-- the server annotates it `readOnlyHint: true` without a `destructiveHint`
-  that is true;
+- the server annotates it `readOnlyHint: true` and does not set
+  `destructiveHint: true` (Sentry additionally requires an explicit
+  `destructiveHint: false`);
 - the connection allows tools that are not marked read-only, which logs a
   warning for each such tool when Ask is built.
 
 ## Kinds
 
-A kind selects code reviewed against one upstream.
+Every connection has an administrator-selected tool allowlist. Its kind
+determines which additional checks, reviewed read-only tool sets, and prompts
+apply.
 
 - **MCP server** (generic) has no reviewed set and adds no prompts.
   Admission relies on the tools' annotations or the opt-in.
@@ -117,6 +120,6 @@ A kind selects code reviewed against one upstream.
 Diderot has no deployment-history client of its own. A service that serves
 a change timeline over MCP is an ordinary connection. Letting both Ask and
 the investigator use it lets Ask answer change-history questions itself and
-the investigator correlate changes with telemetry. The example prompts'
-change-history guidance applies whenever Ask or the investigator has such a
-tool.
+the investigator correlate changes with telemetry. The change-history guidance in the example observability prompt
+(`ask.observability.discipline`) applies whenever Ask or the investigator has
+such a tool.

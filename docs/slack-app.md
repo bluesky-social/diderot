@@ -102,7 +102,8 @@ checks that:
 - the bot can list channels, and read the latest messages of one it is in;
 - each operator is a member of the workspace;
 - the user token, if set, works in the same workspace;
-- with **Index documents** on, the deployment has somewhere to keep files.
+- with **Index documents** enabled, object storage (`DIDEROT_IMAGES_BUCKET`)
+  is configured.
 
 If a check fails, the page lists what to fix, the settings stay saved, and
 Slack stays off. Fix the problem and click **Turn on**. **Test** runs the same
@@ -161,9 +162,9 @@ draws only on that channel and on what everyone may read.
    ends the answer without a reply.
 3. Open the app in Slack and send it a question in its **Messages** tab, or
    choose one of the suggested prompts at the top, which the manifest sets
-   and you may change. It answers there. Slack tells Diderot which channel
-   the person has open, so "what happened here this week?" means that
-   channel, when it is one they can already search through Diderot. On a paid Slack plan, workspace admins can hide an app's
+   and you may change. It answers there. Slack sends Diderot the channel you
+   currently have open, so asking "what happened here this week?" scopes the
+   question to that channel (if you have permission to search it). On a paid Slack plan, workspace admins can hide an app's
    agent experience; if Diderot is missing from people's agents, check that
    **AI agent experience** is enabled in the app's settings under **Admin**,
    **Apps and workflows**, **Installed apps**.
@@ -233,8 +234,8 @@ manifest turns the tab off, which pauses any tasks people had set up there.
 ## Keeping it running
 
 - Run one deployment per Slack app. Slack spreads events across every
-  connection the app has, so a second Diderot using the same tokens quietly
-  takes a share of them.
+  connection the app has, so running two deployments with the same tokens
+  splits incoming events between them.
 - Messages sent while Diderot is down are read when it comes back. With
   **Delayed Events** on, questions asked during a short outage are answered
   too.

@@ -24,20 +24,20 @@ dedup by `event_id` (`internal/retrieve/retrieve.go`, `internal/qdrantstore/`).
 There is no reranker, no `tsvector` column, and no lexical or fusion leg.
 Don't call retrieval "hybrid".
 
-The Ask agent (`/v1/ask`, `@diderot` in Slack, the MCP `ask` task) is an Eino
-loop that calls its model through the provider-native protocol its test on
-the Models page found. Its tools: `retrieve` / `list` / `expand` over the corpus,
-`web_search` / `web_fetch` (Tavily), `code_search` / `code_read` (Sourcebot),
-and the tools of the MCP servers administrators add as tool connections
-([docs/mcp-servers.md](docs/mcp-servers.md)), on the root agent, on
-`investigate_observability` (a delegated child agent), or on both.
-Optional tools are registered only when their configuration is present; the
-web and code tools follow their connectors (Web search, Code search), so each
-run offers them only while those are enabled. Every tool implements
-`Status()` for the Slack progress line. Integrations that
-speak MCP are tool connections, not new Go clients. Product configuration
-(what an administrator chooses, credentials included) lives in the database
-settings and the admin UI, never in a new variable or file; see
+The Ask agent (`/v1/ask`, `@diderot` in Slack, the Discord bot, the MCP `ask`
+task) is an Eino loop that calls its model through the provider-native protocol
+its test on the Models page found. Its tools: `retrieve` / `list` / `expand`
+over the corpus, `web_search` / `web_fetch` (Tavily), `code_search` /
+`code_read` (Sourcebot), and the tools of the MCP servers administrators add as
+tool connections ([docs/mcp-servers.md](docs/mcp-servers.md)), on the root
+agent, on `investigate_observability` (a delegated child agent), or on both.
+Web and code tools are registered unconditionally as `ask.OptionalTool`s and
+filtered per run based on whether their connector (Web search, Code search) is
+enabled; MCP tool connections are attached only when enabled. Every tool
+implements `Status()` for progress reporting. Integrations that speak MCP are
+tool connections, not new Go clients. Product configuration (what an
+administrator chooses, credentials included) lives in the database settings and
+the admin UI, never in a new variable or file; see
 [Where a setting lives](docs/configuration.md#where-a-setting-lives).
 
 [`docs/design.md`](docs/design.md) describes the system as built. Keep it
@@ -57,12 +57,13 @@ internal/
                       Slack, re-embed and image services the admin UI acts through
   adminaction/        every state-changing administrator action, with its audit row
   adminui/            the browser admin and /sessions UI, and the ui-dev fixture server
-  ask/                the Ask agent, its tools, the corpus MCP server
+  ask/  askchat/      the Ask agent, its tools, the corpus MCP server, and the shared Slack/Discord chat engine
   auth/  authorization/
                       server authentication, scope and policy decisions
-  config/             environment configuration (docs/configuration.md is its reference)
+  config/  settings/  setup/
+                      environment configuration (docs/configuration.md), DB settings/supervisor, setup checklist
   source/             the Source interface every indexed source implements, its optional
-                      status, backfill and page-section interfaces, its own state, and the registry
+                      status, backfill, section, scope-granter, and channel-finder interfaces, state, and registry
   asktool/            the Tool interface for connectors that give Ask tools (web, code search), and the registry
   askconn/            tool connections: the MCP servers administrators give Ask, their settings and Test
   automation/         the Automation interface for connectors that run Ask on a trigger (PagerDuty), and the registry
@@ -77,9 +78,11 @@ internal/
   safehttp/           the factory every connector and tool HTTP client is built through
   ratelimit/          the token bucket Notion, Linear, and Zendesk share
   sessiondecode/      session document decoders (FORMATS.md)
-  sessioningest/      session feed, push ingest, summarization worker
-  events/  chunk/  embedder/  qdrantstore/  retrieve/
-                      the sink, chunking, embedding, vector store, retrieval
+  sessioningest/  sessionsummary/  sessiontitle/
+                      session feed, push ingest, summarization and title workers
+  events/  chunk/  embedder/  qdrantstore/  retrieve/  reembed/  scopesync/
+                      the sink, chunking, embedding, vector store, retrieval, re-embed, scope sync
+  worker/             shared background worker runner and panic recovery
   modelregistry/  modelprovider/  llmclient/
                       models (listing, each job's test, entries), the provider
                       settings family, the shared HTTP client
@@ -278,12 +281,14 @@ compose.yaml          development Postgres and Qdrant
   thread neighbours, pushed sessions' records).
 - **A source reaches the rest of the system only through `source.Deps` and
   its optional interfaces** (`StatusReporter`, `Backfiller`,
-  `SectionProvider`). New state goes in `Deps.State`, not a table of its
-  own; base metrics come from building its workers with `Deps.Metrics` and
-  writing through `Deps.Sink`. [docs/adding-a-source.md](docs/adding-a-source.md)
-  is the guide, and `internal/connector/markdown` the template; if a new
-  source needs a change outside its package and its registration line, fix
-  the interface.
+  `SectionProvider`, `ScopeGranter`, `ChannelFinder`). New state goes in
+  `Deps.State`, not a table of its own; base metrics come from building its
+  workers with `Deps.Metrics` and writing through `Deps.Sink`.
+  [docs/adding-a-source.md](docs/adding-a-source.md) is the guide, and
+  `internal/connector/markdown` the template. Update registry goldens and
+  document deployment variables (and add an admin UI section loader/template
+  if implementing `SectionProvider`); if ordinary source behavior requires
+  source-specific changes in shared logic, extend the interface.
 - **Actors are stored verbatim** per source. The tool layer projects them once
   into the structured identity contract in `internal/identity`; don't
   pretty-format actor strings elsewhere.
@@ -306,14 +311,16 @@ compose.yaml          development Postgres and Qdrant
 
 ### Ask sessions
 
-A Slack thread is one Ask session: `ask_slack_sessions(channel_id, thread_ts)`
-maps it to a `session_id` on the first mention (`LoadOrCreateForSlackThread`).
-A one-to-one DM uses the synthetic thread key `dm`, so the whole DM is one
-session while replies stay attached to the triggering message. Follow-ups
-replay the persisted history, so the model sees earlier questions, tool calls,
-and answers; continuity comes from that transcript, not provider prompt
-caches. Channel turns need an @-mention; DMs route every eligible message.
-Different threads are different sessions.
+Slack and Discord both map conversations to Ask sessions through
+`ask_slack_sessions(channel_id, thread_ts)` (`LoadOrCreateForSlackThread`,
+shared via `internal/askchat`). Different threads are different sessions;
+follow-ups replay persisted questions, tool calls, and answers rather than
+relying on provider prompt caches. In Slack, a thread is one session, a
+one-to-one DM uses the synthetic thread key `dm`, channel turns require an
+@-mention, and DMs route every eligible message. In Discord, the session key incorporates a hash of the audience's effective
+scopes (`sessionKey`), so changing effective scopes switches to a different
+session key (and reverting to a previous scope set resumes that earlier key);
+Discord supports mentions, DMs, and `/ask`.
 
 To find a session from a Slack permalink such as
 `https://example.slack.com/archives/C0123456789/p1700000000000100`, drop the
@@ -375,9 +382,10 @@ failure; a new way to end a turn is a new cause beside these, read by
 The `Summarize thread` and `Summarize privately` message shortcuts
 (`summarize_thread`, `summarize_thread_private` in `slack-app-manifest.yaml`;
 `internal/connector/slack/summarize.go`) fetch a thread, collect 📌-reacted
-action items, and summarize through the model the Models page
-(`/admin/settings/models`) chooses for thread summaries. Without a provider serving
-chat, the shortcuts reply "not configured".
+action items, and summarize through the model chosen for **Thread summaries**
+on `/admin/settings/models` (Discord's thread summary commands use the same
+model). Without a model chosen for thread summaries, the shortcuts reply "not
+configured".
 
 - They ride the Socket Mode interactive dispatch: the envelope is acked before
   the handler runs, and the run-state drain waits for accepted handlers at
@@ -400,8 +408,9 @@ chat, the shortcuts reply "not configured".
 
 ### Document ingest
 
-Hosted PDF, DOCX, and XLSX attachments in opted-in Slack channels become
-`event_chunks.kind='document_text'` rows.
+Hosted PDF, DOCX, and XLSX attachments in opted-in Slack channels (as well as
+Zendesk and Discord, which share `internal/attachments/docs`) become
+`event_chunks.kind='document_text'` rows. The Slack-specific invariants:
 
 - Chunks inherit the parent Slack event's permission scope. Each also has
   `event_document_id`, so replacing one attachment can't erase a sibling.
@@ -435,12 +444,14 @@ Hosted PDF, DOCX, and XLSX attachments in opted-in Slack channels become
 
 [docs/auth.md](docs/auth.md) is the full reference. The invariants:
 
-- Each surface has its own authenticator (`internal/auth`, assembled in
-  `cmd/diderot/serve_auth.go`), and a credential for one surface is never
-  accepted on another: a bearer for `/v1` (`DIDEROT_AUTH_MODE` = `oidc`,
-  `static`, or `none`), trusted-proxy headers or the built-in OIDC sign-in for
-  the browser (`DIDEROT_BROWSER_AUTH`, never both), and trusted-proxy headers
-  behind the gateway key for `/mcp`.
+- `/v1` and direct `/mcp` share the `DIDEROT_AUTH_MODE` authenticator
+  (`oidc`, `static`, or loopback-only `none`); `/mcp` also accepts
+  `DIDEROT_GATEWAY_API_KEY` with trusted-proxy identity headers. Browser
+  routes use trusted-proxy headers or built-in OIDC sign-in
+  (`DIDEROT_BROWSER_AUTH`, never both); `DIDEROT_BROWSER_SESSION_KEYS` also
+  enables local browser sign-in (including exchanging a static API token for
+  a browser session in `static` mode). Browser session cookies never
+  authenticate `/v1` or `/mcp` (`cmd/diderot/serve_auth.go`).
 - Trusted-proxy headers count only when the immediate peer (`RemoteAddr`, never
   `X-Forwarded-For`) is inside `DIDEROT_TRUSTED_PROXY_CIDRS`. In a cluster, a
   network policy that admits only the proxy to the UI port is still the

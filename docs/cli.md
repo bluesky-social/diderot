@@ -54,7 +54,7 @@ attestation; with the GitHub CLI, check it with
 With Go installed, `go install github.com/bluesky-social/diderot@latest`
 builds the same binary from source as `diderot`, in `$(go env GOPATH)/bin`.
 
-Each archive also holds Diderot's licences and, under `third-party/`, those
+Each archive also holds Diderot's licenses and, under `third-party/`, those
 of the libraries compiled into the binary; Homebrew puts the latter in
 `$(brew --prefix)/share/doc/diderot`.
 
@@ -115,9 +115,9 @@ How each harness authenticates:
 - **OAuth.** The harness signs itself in; `setup` registers the server and
   prints the harness's own sign-in command (`claude mcp login diderot`,
   `codex mcp login diderot`, `opencode mcp auth diderot`,
-  `pi mcp login diderot`, or Cursor's MCP settings). `codex mcp add` starts
-  Codex's sign-in itself, so off a terminal `setup` leaves a Codex entry that
-  would change alone and exits 4.
+  `pi mcp login diderot`, or Cursor's MCP settings). Because `codex mcp add`
+  starts Codex's interactive sign-in flow, non-interactive `setup` skips
+  adding or updating a changed Codex entry and exits with code 4.
 - **API token.** The token goes into the harness's entry as an
   `Authorization` header. `setup` will not write it into an existing file
   other users can read; it says which file to `chmod 600`. Codex reads a
@@ -180,12 +180,12 @@ it on the server's /sessions page. [y/N]:
 ```
 
 Yes installs and starts the background service. Anything else installs
-nothing. Before asking, `setup` checks that the server would take your
-sessions; if session push is off there, or your account may not push, it
-says which and how to put it right, asks nothing, and installs nothing. Off
-a terminal nothing is asked: `--sessions` says yes, and `--sessions=false`,
-or no flag, says no. `diderot sessions install` does the same at any later
-time.
+nothing. Before asking, `setup` checks that the server accepts your sessions;
+if session push is disabled on the server or your account lacks permission to
+push, `setup` prints the reason and fix, skips the prompt, and installs
+nothing. Off a terminal nothing is asked: `--sessions` says yes, and
+`--sessions=false`, or no flag, says no. `diderot sessions install` does the
+same at any later time.
 
 `setup` ships from every session directory it finds and takes no `--path`
 or `--exclude`. If one project's sessions should stay on your machine,
@@ -248,9 +248,8 @@ The background service looks for changes every minute and sends a session
 once its file has gone five minutes without being written. It waits because
 every send of a session in progress is another copy for the server to keep
 and another summary for it to write; waiting for a pause sends a working
-session a few times instead of every minute. `diderot sessions sync` is you
-asking for everything now, so it does not wait and sends sessions in
-progress as they stand. Either way, a last line the harness has not
+session a few times instead of every minute. `diderot sessions sync` skips the 5-minute quiet wait and immediately sends
+all new or changed sessions, including sessions currently in progress. Either way, a last line the harness has not
 finished writing is not sent; it goes with the next send, once it is
 complete. When the server cannot be reached, the service waits longer
 between tries, up to half an hour, and carries on from where it was when
@@ -313,9 +312,10 @@ there.
   forwards `/v1/ingest/agent-sessions/` and `/v1/me/agent-sessions`:
   sessions do not travel through MCP.
 
-The first run sends every session the directories hold, and the server's
-summary model reads each one: on a machine with years of sessions, expect
-that first pass to cost model calls in proportion.
+The first run sends every session in the configured directories, and the
+server's summary model summarizes each one; if you have a large backlog of
+local sessions, expect the initial upload to trigger a correspondingly large
+number of summary model calls.
 
 A session the server refuses (larger than its limit, or one the converter
 cannot read) is skipped and tried again when its file changes;
@@ -328,17 +328,19 @@ The server limits what one account may store
 ([Agent sessions](configuration.md#agent-sessions)): 4 GiB
 (`DIDEROT_SESSION_PUSH_OWNER_QUOTA_BYTES`) and 20,000 copies of sessions
 (`DIDEROT_SESSION_PUSH_OWNER_QUOTA_REVISIONS`), where every session is one
-copy and every later send of a session that grew is one more. The copies
-are what one person reaches first: starting 30 sessions a day, each sent
-four times as it grows, uses 20,000 in about five and a half months. When a
-limit is reached, `status` says the quota is full and nothing more is sent
-until it is raised or earlier copies are let go. By default the server keeps
-every earlier copy; with `DIDEROT_SESSION_PUSH_SUPERSEDED_RETENTION` set
-(`168h`, say) it deletes copies that have been replaced for that long, and
-they stop counting. What you give up: a citation Diderot handed out to an
-earlier copy, older than that, expands to a note naming the session's
-current copy instead of the records it pointed at. On a server of your own,
-set it.
+copy and every later send of a session that grew is one more. At 30 sessions
+a day and four uploads each, the revision limit lasts about 167 days without
+pruning if the byte limit is not reached first (at the default quotas, an
+average above roughly 210 KiB of counted storage per revision hits the byte
+limit first). When either quota blocks uploads, the server rejects pushes with
+HTTP 507 and `diderot sessions status` reports the quota error until the
+quota is raised or superseded revisions are pruned. By default the server
+keeps every superseded revision; setting
+`DIDEROT_SESSION_PUSH_SUPERSEDED_RETENTION` (for example `168h`) deletes
+revisions that have been superseded for that long so they stop counting
+against the quota. Trade-off: citations pointing to pruned revisions expand to
+a note referencing the current revision rather than the original records. Set
+this retention window on self-hosted servers.
 
 ## Scripts and agents
 
@@ -363,5 +365,5 @@ client ID from your administrator: MCP gives a server no way to publish one.
 
 For an OAuth client ID shared by several harnesses, the identity provider
 must accept loopback redirects to `http://127.0.0.1:<port>/callback` and
-`http://localhost:<port>/callback` on any port, the form the harnesses use
-(`setup` points OpenCode at port 19876).
+`http://localhost:<port>/callback` on any port (other harnesses pick an
+ephemeral port, while OpenCode uses fixed port `19876`).

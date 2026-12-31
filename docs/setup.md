@@ -1,10 +1,13 @@
 # Setup
 
-A fresh install starts in **setup**: ingestion and embedding run, but only
-administrators can use Ask. The setup checklist at `/admin/settings` says what
-is done, what is missing, and links to the page that does each step; until
-the install goes live, `/admin` opens on it instead of the Overview. When
-every required step is done, an administrator goes live.
+A fresh install starts in **setup**: ingestion and embedding run, `/v1/ask`
+and MCP `ask` are limited to administrators, Slack replies with a setup
+notice, and scheduled reports and PagerDuty investigations wait. **Discord
+Ask is not gated**: keep it off on each Discord server until you are ready
+for members to ask questions, and disable it separately if you return to
+setup. Until the install goes live, `/admin` opens on the setup checklist at
+`/admin/settings`. When every required step is done, an administrator goes
+live.
 
 ## First sign-in
 
@@ -107,9 +110,8 @@ LiteLLM's model list for the two things models.dev has no field for, the
 date a provider retires a model and the size of an embedding model's
 vectors. The requests ask for the lists and say nothing about your server.
 A list that can't be read keeps its last copy, and the Models page says so
-only after a week of failures. **Turn published facts off** on a server
-with no way out to the internet: facts then come from each provider's own
-list and each job's test, as below.
+only after a week of failures. Click **Turn published facts off** on air-gapped or egress-restricted servers:
+facts then come from each provider's own list and each job's test, as below.
 
 Where sources say different things, the first of these wins: what an
 administrator set on the model's page, the provider's own list, the
@@ -162,8 +164,8 @@ to delete.
 
 **Model for each job.** Ask, titles for Ask conversations and agent
 sessions, session summaries (map and reduce), image captions, document
-extraction, and Slack thread summaries each take any model the enabled
-providers offer, or **Off**. A job that the deployment does not run says
+extraction, and thread summaries (Slack and Discord) each take any model the
+enabled providers offer, or **Off**. A job that the deployment does not run says
 why (a feature switched off, or no file storage) and has no list. Ask also
 has its **Reasoning effort** (the model's default, or one of `none`,
 `minimal`, `low`, `medium`, `high`, `xhigh`, `max`) and its **Maximum tool
@@ -200,9 +202,9 @@ whose model list fails, a job whose saved model can't be used, or a model
 in use that its provider lists as deprecated or retiring, or that its
 provider no longer lists at all.
 
-A changed model restarts the leader's background work (Slack and the
-workers) with the new models, as a new leader term would; a Slack question
-being answered right now may need to be asked again. A changed Ask model is
+A changed model restarts the leader's background work (Slack, Discord, and the
+workers) with the new models, as a new leader term would; in-flight Slack or
+Discord Ask turns may be interrupted and need to be re-asked. A changed Ask model is
 built into Ask on every replica; a question already running through the API
 or MCP finishes on the model it started with. Every replica's readiness
 check follows the Ask model: `/readyz` waits for one passing request to it,
@@ -229,6 +231,7 @@ live and when. Until then:
   included: a Slack user carries no Diderot groups, so administrators try Ask
   over MCP or the API during setup.
 - Scheduled reports and PagerDuty investigations do not run; their work waits.
+- Discord Ask currently does not check the setup gate.
 
 Retrieval (`/v1/retrieve`, `/v1/list`, `/v1/expand-chunk`, and the MCP
 corpus tools), ingestion, embedding, and the admin UI work throughout.
@@ -242,9 +245,14 @@ a change made on one replica reaches the others within that time.
 
 ## Locked out
 
-`diderot reset-admin` re-enables the bootstrap admin. It runs where the
-server runs, with the server's configuration and database access (in
+Before running `diderot reset-admin`, restrict browser access to the
+recovering operator across all replicas and confirm each replica has browser
+session keys loaded (`DIDEROT_BROWSER_SESSION_KEYS` or
+`DIDEROT_BROWSER_SESSION_KEYS_FILE`, never both): the command re-enables the
+shared `admin` / `admin` login in the database across every replica. Run it
+where the server runs, with the server's configuration and database access (in
 Kubernetes, `kubectl exec` into a pod; in the quickstart,
-`docker compose exec diderot diderot reset-admin`), and is recorded in
-the audit ledger. Sign in as `admin` / `admin`, restore another
-administrator, and turn it off again.
+`docker compose exec diderot diderot reset-admin`); the reset is recorded in
+the audit log. Sign in as `admin` / `admin`, restore another administrator,
+sign in as that administrator to disable the bootstrap account, and confirm
+`admin` / `admin` no longer works before reopening access.
