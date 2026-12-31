@@ -47,62 +47,59 @@ func Chunk(body string) []string {
 	if body == "" {
 		return nil
 	}
-	runes := []rune(body)
-	if len(runes) <= Threshold {
+	if len(body) <= Threshold || utf8.RuneCountInString(body) <= Threshold {
 		return []string{body}
 	}
 
-	// Emit sliding windows from a rune buffer. The first window starts
-	// at 0; each subsequent start is (end - Overlap) of the prior
-	// window, so consecutive chunks share `Overlap` runes. A window
-	// ends at either start+Target or the nearest preceding whitespace
-	// rune within a tolerance, whichever is closer to start+Target.
-	// Breaking on whitespace means the embedder rarely sees a chunk
-	// that begins or ends mid-word.
+	// Emit sliding windows by tracking UTF-8 byte offsets directly rather than
+	// converting the entire body to []rune and re-encoding each chunk to string.
+	// A stack-allocated ring buffer records byte starts for the trailing
+	// Overlap+lookback runes so next-window lookup is O(1) with zero extra heap
+	// allocations.
+	const (
+		lookback = 64
+		ringSize = Overlap + lookback + 1
+	)
 	var out []string
-	n := len(runes)
-	start := 0
-	for start < n {
-		end := start + Target
-		if end >= n {
-			out = append(out, string(runes[start:]))
+	var ring [ringSize]int
+	startByte := 0
+	for startByte < len(body) {
+		pos := startByte
+		runeIdx := 0
+		lastSpaceEndByte := 0
+		lastSpaceEndRune := 0
+		lo := Target - lookback
+		if lo < 1 {
+			lo = 1
+		}
+		for pos < len(body) && runeIdx < Target {
+			ring[runeIdx%ringSize] = pos
+			r, size := utf8.DecodeRuneInString(body[pos:])
+			pos += size
+			runeIdx++
+			if runeIdx >= lo+1 && unicode.IsSpace(r) {
+				lastSpaceEndByte = pos
+				lastSpaceEndRune = runeIdx
+			}
+		}
+		if pos >= len(body) {
+			out = append(out, body[startByte:])
 			break
 		}
-		end = preferBoundary(runes, start, end)
-		out = append(out, string(runes[start:end]))
-		next := end - Overlap
-		// Guarantee forward progress even in pathological inputs
-		// (e.g. if preferBoundary snapped end too close to start).
-		if next <= start {
-			next = start + 1
+		endByte := pos
+		endRune := runeIdx
+		if lastSpaceEndByte > 0 {
+			endByte = lastSpaceEndByte
+			endRune = lastSpaceEndRune
 		}
-		start = next
+		out = append(out, body[startByte:endByte])
+		nextRune := endRune - Overlap
+		if nextRune <= 0 {
+			nextRune = 1
+		}
+		startByte = ring[nextRune%ringSize]
 	}
 	return out
-}
-
-// preferBoundary looks for a whitespace rune within a small window
-// before `hardEnd` and returns the split point just after that rune.
-// If no whitespace is present in the window, returns hardEnd — the
-// split happens mid-word. `lookback` of 64 runes is generous enough
-// to catch sentence-end punctuation + space for normal English/code
-// text while small enough that the worst-case chunk is within a few
-// percent of the Target size.
-func preferBoundary(runes []rune, start, hardEnd int) int {
-	const lookback = 64
-	lo := hardEnd - lookback
-	if lo < start+1 {
-		lo = start + 1
-	}
-	// Prefer the last whitespace rune in [lo, hardEnd). Split at the
-	// index after that rune so the chunk ends cleanly without a
-	// trailing space running into the next chunk's leading content.
-	for i := hardEnd - 1; i >= lo; i-- {
-		if unicode.IsSpace(runes[i]) {
-			return i + 1
-		}
-	}
-	return hardEnd
 }
 
 // RuneCount is a thin utf8.RuneCountInString wrapper. Exposed for the

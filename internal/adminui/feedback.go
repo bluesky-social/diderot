@@ -701,7 +701,7 @@ func (s *Server) loadRatedAnswers(ctx context.Context, since *time.Time, until t
 		answer.SessionID = session.String()
 		answer.Title = askTitle(title)
 		answer.Place = newAskPlace(surface, channelID, channelName, "")
-		answer.Preview = truncateRunes(plainAskText(text), askPreviewLength)
+		answer.Preview = plainAskPreview(text, askPreviewLength)
 		if answer.Ratings, err = decodeAnswerRatings(ratings); err != nil {
 			return nil, false, err
 		}

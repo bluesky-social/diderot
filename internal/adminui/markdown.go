@@ -18,7 +18,7 @@ func renderAskMarkdown(text string, slackSurface bool) template.HTML {
 	lines := strings.Split(strings.ReplaceAll(text, "\r\n", "\n"), "\n")
 	var out strings.Builder
 	var list string
-	inFence := false
+	fenceWidth := 0
 	closeList := func() {
 		if list != "" {
 			out.WriteString("</" + list + ">\n")
@@ -27,11 +27,12 @@ func renderAskMarkdown(text string, slackSurface bool) template.HTML {
 	}
 	for _, line := range lines {
 		trimmed := strings.TrimSpace(line)
-		if (!inFence && strings.HasPrefix(trimmed, "```")) || (inFence && len(trimmed) >= 3 && strings.Trim(trimmed, "`") == "") {
+		width := len(trimmed) - len(strings.TrimLeft(trimmed, "`"))
+		if (fenceWidth == 0 && width >= 3) || (fenceWidth > 0 && width >= fenceWidth && width == len(trimmed)) {
 			closeList()
-			if !inFence {
-				inFence = true
-				lang := strings.TrimSpace(strings.TrimPrefix(trimmed, "```"))
+			if fenceWidth == 0 {
+				fenceWidth = width
+				lang := strings.TrimSpace(trimmed[width:])
 				out.WriteString("<pre><code")
 				if lang != "" {
 					out.WriteString(` class="language-` + template.HTMLEscapeString(lang) + `"`)
@@ -39,11 +40,11 @@ func renderAskMarkdown(text string, slackSurface bool) template.HTML {
 				out.WriteString(">")
 			} else {
 				out.WriteString("</code></pre>\n")
-				inFence = false
+				fenceWidth = 0
 			}
 			continue
 		}
-		if inFence {
+		if fenceWidth > 0 {
 			out.WriteString(template.HTMLEscapeString(line))
 			out.WriteByte('\n')
 			continue
@@ -84,18 +85,36 @@ func renderAskMarkdown(text string, slackSurface bool) template.HTML {
 		out.WriteString("<p>" + renderAskInline(line, slackSurface) + "</p>\n")
 	}
 	closeList()
-	if inFence {
+	if fenceWidth > 0 {
 		out.WriteString("</code></pre>\n")
 	}
 	return template.HTML(out.String()) // #nosec G203 -- all text and attributes are escaped above.
 }
 
+// Ask prompts both surfaces to use Slack's single-asterisk bold convention;
+// underscore remains available for emphasis.
+var askInlineMarkers = [...]struct {
+	open, close string
+}{
+	{"**", "strong"},
+	{"~~", "del"},
+	{"_", "em"},
+	{"*", "strong"},
+}
+
 func renderAskInline(text string, slackSurface bool) string {
 	var out strings.Builder
+	out.Grow(len(text))
+	specials := "`[*_~"
+	if slackSurface {
+		specials = "`[<*_~"
+	}
 	for len(text) > 0 {
 		if text[0] == '`' {
 			if end := strings.IndexByte(text[1:], '`'); end >= 0 {
-				out.WriteString("<code>" + template.HTMLEscapeString(text[1:1+end]) + "</code>")
+				out.WriteString("<code>")
+				writeHTMLEscaped(&out, text[1:1+end])
+				out.WriteString("</code>")
 				text = text[end+2:]
 				continue
 			}
@@ -125,23 +144,19 @@ func renderAskInline(text string, slackSurface bool) string {
 				}
 			}
 		}
-		markers := []struct {
-			open, close string
-		}{
-			{"**", "strong"},
-			{"~~", "del"},
-			{"_", "em"},
-		}
-		// Ask prompts both surfaces to use Slack's single-asterisk bold
-		// convention; underscore remains available for emphasis.
-		markers = append(markers, struct{ open, close string }{"*", "strong"})
 		matched := false
-		for _, marker := range markers {
+		for _, marker := range askInlineMarkers {
 			if strings.HasPrefix(text, marker.open) {
 				if end := strings.Index(text[len(marker.open):], marker.open); end > 0 {
 					body := text[len(marker.open) : len(marker.open)+end]
 					if strings.TrimSpace(body) != "" {
-						out.WriteString("<" + marker.close + ">" + template.HTMLEscapeString(body) + "</" + marker.close + ">")
+						out.WriteByte('<')
+						out.WriteString(marker.close)
+						out.WriteByte('>')
+						writeHTMLEscaped(&out, body)
+						out.WriteString("</")
+						out.WriteString(marker.close)
+						out.WriteByte('>')
 						text = text[len(marker.open)*2+end:]
 						matched = true
 						break
@@ -152,11 +167,45 @@ func renderAskInline(text string, slackSurface bool) string {
 		if matched {
 			continue
 		}
+		// Consume the current rune plus any following plain-text bytes up to
+		// the next potential markup delimiter in one escaped write.
 		_, size := utf8.DecodeRuneInString(text)
-		out.WriteString(template.HTMLEscapeString(text[:size]))
-		text = text[size:]
+		next := strings.IndexAny(text[size:], specials)
+		if next < 0 {
+			writeHTMLEscaped(&out, text)
+			break
+		}
+		writeHTMLEscaped(&out, text[:size+next])
+		text = text[size+next:]
 	}
 	return out.String()
+}
+
+func writeHTMLEscaped(out *strings.Builder, s string) {
+	last := 0
+	for i := 0; i < len(s); i++ {
+		var esc string
+		switch s[i] {
+		case '&':
+			esc = "&amp;"
+		case '<':
+			esc = "&lt;"
+		case '>':
+			esc = "&gt;"
+		case '"':
+			esc = "&#34;"
+		case '\'':
+			esc = "&#39;"
+		case 0:
+			esc = "\uFFFD"
+		default:
+			continue
+		}
+		out.WriteString(s[last:i])
+		out.WriteString(esc)
+		last = i + 1
+	}
+	out.WriteString(s[last:])
 }
 
 func safeAskLink(rawURL, label string) string {

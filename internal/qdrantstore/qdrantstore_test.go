@@ -338,3 +338,59 @@ func TestSearchWrongDim(t *testing.T) {
 		t.Fatal("expected error on wrong-dim query vector, got nil")
 	}
 }
+
+func TestSetOccurredAtBatch(t *testing.T) {
+	addr := os.Getenv("DIDEROT_QDRANT_TEST_ADDR")
+	if addr == "" {
+		t.Skip("DIDEROT_QDRANT_TEST_ADDR not set; skipping integration test")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+
+	coll := "diderot_test_batch_" + strconv.FormatInt(time.Now().UnixNano(), 36)
+	store, err := New(Config{
+		Addr:       addr,
+		Collection: coll,
+		Dimensions: testVectorDim,
+	}, prometheus.NewRegistry())
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	defer func() { _ = store.Close() }()
+	defer func() { _ = store.cli.DeleteCollection(context.Background(), coll) }()
+
+	if err := store.EnsureCollection(ctx); err != nil {
+		t.Fatalf("EnsureCollection: %v", err)
+	}
+
+	vec := make([]float32, testVectorDim)
+	vec[0] = 1
+	t0 := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	t1 := time.Date(2026, 6, 15, 12, 30, 0, 0, time.UTC)
+	t2 := time.Date(2026, 7, 20, 8, 15, 0, 0, time.UTC)
+	if err := store.Upsert(ctx, []Point{
+		{ID: 101, EventID: 1001, Source: "slack", Scope: "public", OccurredAt: t0, Vector: vec},
+		{ID: 102, EventID: 1002, Source: "slack", Scope: "public", OccurredAt: t0, Vector: vec},
+	}); err != nil {
+		t.Fatalf("Upsert: %v", err)
+	}
+
+	if err := store.SetOccurredAtBatch(ctx, []OccurredAtBatch{
+		{IDs: []uint64{101}, OccurredAt: t1},
+		{IDs: []uint64{102}, OccurredAt: t2},
+	}); err != nil {
+		t.Fatalf("SetOccurredAtBatch: %v", err)
+	}
+
+	cutoff := time.Date(2026, 7, 1, 0, 0, 0, 0, time.UTC)
+	hits, err := store.Search(ctx, vec, SearchFilters{
+		AllowedScopes: []string{"public"},
+		OccurredAfter: cutoff,
+	}, 10)
+	if err != nil {
+		t.Fatalf("Search: %v", err)
+	}
+	if len(hits) != 1 || hits[0].ChunkID != 102 || hits[0].EventID != 1002 {
+		t.Fatalf("hits after cutoff = %+v, want only chunk 102 (event 1002)", hits)
+	}
+}

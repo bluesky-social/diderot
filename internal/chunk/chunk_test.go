@@ -3,6 +3,7 @@ package chunk
 import (
 	"strings"
 	"testing"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -172,4 +173,96 @@ func tail(s string, n int) string {
 		return s
 	}
 	return string(runes[len(runes)-n:])
+}
+
+// referenceRuneChunk is the original []rune implementation kept in tests to
+// prove bit-for-bit equivalence of the zero-copy byte-offset chunker.
+func referenceRuneChunk(body string) []string {
+	if body == "" {
+		return nil
+	}
+	runes := []rune(body)
+	if len(runes) <= Threshold {
+		return []string{body}
+	}
+	var out []string
+	n := len(runes)
+	start := 0
+	for start < n {
+		end := start + Target
+		if end >= n {
+			out = append(out, string(runes[start:]))
+			break
+		}
+		lo := max(end-64, start+1)
+		for i := end - 1; i >= lo; i-- {
+			if unicode.IsSpace(runes[i]) {
+				end = i + 1
+				break
+			}
+		}
+		out = append(out, string(runes[start:end]))
+		next := end - Overlap
+		if next <= start {
+			next = start + 1
+		}
+		start = next
+	}
+	return out
+}
+
+func TestChunkMatchesReferenceRuneImplementation(t *testing.T) {
+	cases := []struct {
+		name string
+		body string
+	}{
+		{"short_ascii", strings.Repeat("a", 100)},
+		{"exact_threshold", strings.Repeat("a", Threshold)},
+		{"threshold_plus_one", strings.Repeat("a", Threshold+1)},
+		{"exact_two_targets", strings.Repeat("x", Target*2)},
+		{"unicode_spaces", strings.Repeat("hello 世界 🚀 ", 400)},
+		{"no_spaces_emoji", strings.Repeat("🔥", 2500)},
+		{"whitespace_at_lookback_edge", strings.Repeat("a", Target-64) + " " + strings.Repeat("b", 1200)},
+		{"whitespace_just_before_lookback", strings.Repeat("a", Target-65) + " " + strings.Repeat("b", 1200)},
+		{"whitespace_at_end", strings.Repeat("a", Target-1) + " " + strings.Repeat("b", 1200)},
+		{"multiline_doc", strings.Repeat("The quick brown fox jumps over the lazy dog.\n", 300)},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := Chunk(tc.body)
+			want := referenceRuneChunk(tc.body)
+			if len(got) != len(want) {
+				t.Fatalf("len(got)=%d != len(want)=%d", len(got), len(want))
+			}
+			for i := range got {
+				if got[i] != want[i] {
+					t.Fatalf("chunk %d differs: len(got)=%d len(want)=%d", i, len(got[i]), len(want[i]))
+				}
+			}
+		})
+	}
+}
+
+func BenchmarkChunk(b *testing.B) {
+	slack100 := strings.Repeat("hello world ", 9)[:100]
+	slack1400 := strings.Repeat("hello world ", 120)[:1400]
+	doc64K := strings.Repeat("The quick brown fox jumps over the lazy dog. ", 1500)
+	b.Run("slack_100B", func(b *testing.B) {
+		b.ReportAllocs()
+		for b.Loop() {
+			_ = Chunk(slack100)
+		}
+	})
+	b.Run("slack_1400B", func(b *testing.B) {
+		b.ReportAllocs()
+		for b.Loop() {
+			_ = Chunk(slack1400)
+		}
+	})
+	b.Run("doc_64KiB", func(b *testing.B) {
+		b.ReportAllocs()
+		for b.Loop() {
+			_ = Chunk(doc64K)
+		}
+	})
 }

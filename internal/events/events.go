@@ -36,6 +36,7 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -1005,20 +1006,16 @@ func (s *DBSink) deletePatternTx(ctx context.Context, source, externalIDPrefix, 
 		return DeleteResult{Existed: false}, nil, nil
 	}
 
-	var chunkIDs []uint64
-	for _, eventID := range eventIDs {
-		crows, err := tx.Query(ctx,
-			`DELETE FROM event_chunks WHERE event_id = $1 RETURNING id`,
-			eventID,
-		)
-		if err != nil {
-			return DeleteResult{}, nil, fmt.Errorf("events: delete chunks: %w", err)
-		}
-		ids, err := scanIDs(crows)
-		if err != nil {
-			return DeleteResult{}, nil, fmt.Errorf("events: scan chunk ids: %w", err)
-		}
-		chunkIDs = append(chunkIDs, ids...)
+	crows, err := tx.Query(ctx,
+		`DELETE FROM event_chunks WHERE event_id = ANY($1) RETURNING id`,
+		eventIDs,
+	)
+	if err != nil {
+		return DeleteResult{}, nil, fmt.Errorf("events: delete chunks: %w", err)
+	}
+	chunkIDs, err := scanIDs(crows)
+	if err != nil {
+		return DeleteResult{}, nil, fmt.Errorf("events: scan chunk ids: %w", err)
 	}
 
 	if err := tx.Commit(ctx); err != nil {
@@ -1106,28 +1103,15 @@ func escapeLike(s string) string {
 // events row and these chunks are written in the same tx, so they
 // can't drift.
 func insertChunks(ctx context.Context, tx pgx.Tx, eventID int64, chunks []string, contextPrefix string, occurredAt time.Time) error {
-	// Build "INSERT INTO event_chunks (event_id, chunk_idx, content,
-	// context_prefix, occurred_at) VALUES ($1,$2,$3,$4,$5),($6,$7,$8,$9,$10),..."
-	// in one round-trip.
-	const cols = 5
-	args := make([]any, 0, len(chunks)*cols)
-	var placeholders []byte
 	var prefixArg any
 	if contextPrefix != "" {
 		prefixArg = contextPrefix
 	}
-	for i, c := range chunks {
-		if i > 0 {
-			placeholders = append(placeholders, ',')
-		}
-		base := i*cols + 1
-		placeholders = append(placeholders, '(')
-		placeholders = append(placeholders, fmt.Sprintf("$%d,$%d,$%d,$%d,$%d", base, base+1, base+2, base+3, base+4)...)
-		placeholders = append(placeholders, ')')
-		args = append(args, eventID, i, c, prefixArg, occurredAt)
-	}
-	sql := "INSERT INTO event_chunks (event_id, chunk_idx, content, context_prefix, occurred_at) VALUES " + string(placeholders)
-	_, err := tx.Exec(ctx, sql, args...)
+	_, err := tx.Exec(ctx, `
+		INSERT INTO event_chunks (event_id, chunk_idx, content, context_prefix, occurred_at)
+		SELECT $1, (t.ordinality - 1)::int, t.content, $2, $3
+		  FROM unnest($4::text[]) WITH ORDINALITY AS t(content, ordinality)
+	`, eventID, prefixArg, occurredAt, chunks)
 	if err != nil {
 		return fmt.Errorf("events: insert chunks: %w", err)
 	}
@@ -1229,6 +1213,9 @@ func sanitizeEvent(e Event) Event {
 // State.Update, which marshal arbitrary connector-supplied values into
 // source_state.value, reuse this).
 func SanitizeJSON(raw json.RawMessage) json.RawMessage {
+	if !needsJSONSanitize(raw) {
+		return raw
+	}
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.UseNumber()
 	var v any
@@ -1298,6 +1285,37 @@ func sanitizeJSONValue(v any) any {
 		// json.Number, bool, nil.
 		return val
 	}
+}
+
+// needsJSONSanitize reports whether raw may contain bytes or JSON escapes
+// that Postgres jsonb rejects or SanitizeText would alter: invalid UTF-8,
+// literal NUL bytes, \u0000 escapes, or UTF-16 surrogate escapes (\uD800-\uDFFF).
+// Clean JSON (the overwhelming common case) skips decoding and re-marshaling.
+func needsJSONSanitize(raw []byte) bool {
+	if !utf8.Valid(raw) {
+		return true
+	}
+	for i := 0; i < len(raw); i++ {
+		switch raw[i] {
+		case 0:
+			return true
+		case '\\':
+			if i+1 < len(raw) && raw[i+1] == 'u' {
+				if i+5 >= len(raw) {
+					return true
+				}
+				h0, h1, h2, h3 := raw[i+2], raw[i+3], raw[i+4], raw[i+5]
+				if h0 == '0' && h1 == '0' && h2 == '0' && h3 == '0' {
+					return true
+				}
+				if (h0 == 'd' || h0 == 'D') &&
+					(h1 == '8' || h1 == '9' || (h1 >= 'a' && h1 <= 'f') || (h1 >= 'A' && h1 <= 'F')) {
+					return true
+				}
+			}
+		}
+	}
+	return false
 }
 
 // nullable turns "" into a typed nil so pgx encodes it as SQL NULL.

@@ -99,6 +99,12 @@ func (s *fileFetcher) FetchImage(ctx context.Context, fileID string, _ string) (
 	if info == nil || info.URLPrivate == "" {
 		return nil, "", fmt.Errorf("files.info %s: no url_private", fileID)
 	}
+	const maxSlackFileBytes = 25 << 20
+	if info.Size > maxSlackFileBytes {
+		return nil, "", &files.PermanentError{
+			Underlying: fmt.Errorf("file %s: %d bytes exceeds %d-byte limit", fileID, info.Size, maxSlackFileBytes),
+		}
+	}
 
 	// GET url_private with the bot token. The Slack CDN accepts
 	// "Authorization: Bearer xoxb-..." even though it's served
@@ -135,9 +141,14 @@ func (s *fileFetcher) FetchImage(ctx context.Context, fileID string, _ string) (
 			return files.ClassifyHTTPStatus(resp.StatusCode,
 				fmt.Errorf("url_private %s: status %d", fileID, resp.StatusCode))
 		}
-		body, err := io.ReadAll(resp.Body)
+		body, err := io.ReadAll(io.LimitReader(resp.Body, maxSlackFileBytes+1))
 		if err != nil {
 			return err
+		}
+		if len(body) > maxSlackFileBytes {
+			return &files.PermanentError{
+				Underlying: fmt.Errorf("url_private %s: exceeds %d-byte limit", fileID, maxSlackFileBytes),
+			}
 		}
 		data = body
 		ct = resp.Header.Get("Content-Type")

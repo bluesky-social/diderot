@@ -249,7 +249,7 @@ func (w *Worker) fetch(ctx context.Context, ch chan<- chunkBatch, inFlight *inFl
 			  (SELECT count(*) FROM event_chunks
 			    WHERE embedded_at IS NULL AND failure_count < 5),
 			  (SELECT count(*) FROM event_chunks
-			    WHERE failure_count >= 5)
+			    WHERE embedded_at IS NULL AND failure_count >= 5)
 		`).Scan(&pending, &stranded)
 		w.metrics.queuePending.Set(float64(pending))
 		w.metrics.queueStranded.Set(float64(stranded))

@@ -163,11 +163,12 @@ Discord at each question (a failed read grants nothing):
   where Ask is on, that the asker can view and read the history of; and
   `internal` when the asker is a member of a trusted server. Only members
   of a server where Ask is enabled receive DM or private answers.
-- The conversation key depends on the audience's effective scopes. A role or
-  channel change that leaves those scopes unchanged keeps the same history; a
-  different scope set selects a different session key so no one can ask the
-  model to repeat what it read under access they no longer have (returning to
-  a previous scope set can resume its earlier conversation).
+- The conversation key depends on the audience's effective scopes. A different
+  scope set selects a different session; restoring a previous scope set can
+  resume its earlier conversation. This isolates histories by scope set, not
+  by individual event permissions (for example, if a previously shared session
+  becomes owner-only, its contents may still appear in earlier Ask history
+  even though new searches no longer return it).
 
 Usernames are only shown as who asked: a Discord account is never matched
 to a Diderot user, so no answer uses one person's own access (their agent

@@ -31,11 +31,15 @@ type fakeStore struct {
 	auditHook      func()
 }
 
-func (f *fakeStore) SetOccurredAt(_ context.Context, ids []uint64, occurredAt time.Time) error {
-	f.occurredCalls = append(f.occurredCalls, append([]uint64(nil), ids...))
-	f.occurredValues = append(f.occurredValues, occurredAt)
-	if f.setOccurredAt != nil {
-		return f.setOccurredAt(ids, occurredAt)
+func (f *fakeStore) SetOccurredAtBatch(_ context.Context, batches []qdrantstore.OccurredAtBatch) error {
+	for _, b := range batches {
+		f.occurredCalls = append(f.occurredCalls, append([]uint64(nil), b.IDs...))
+		f.occurredValues = append(f.occurredValues, b.OccurredAt)
+		if f.setOccurredAt != nil {
+			if err := f.setOccurredAt(b.IDs, b.OccurredAt); err != nil {
+				return err
+			}
+		}
 	}
 	return nil
 }

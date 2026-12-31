@@ -57,7 +57,10 @@ const askStateSQL = `
 	              CASE lr.outcome WHEN 'answered' THEN 'answered' WHEN 'incomplete' THEN 'incomplete'
 	                              WHEN 'stopped' THEN 'stopped' WHEN 'cancelled' THEN 'cancelled'
 	                              ELSE 'failed' END
-	         WHEN lm.answered THEN 'answered'
+	         WHEN lm.role = 'assistant'
+	              AND (lm.incomplete_reason IS NULL OR lm.incomplete_reason = 'reference_unavailable')
+	              AND jsonb_path_exists(lm.message, '$.content_blocks[*] ? (@.type == "assistant_gen_text" && @.assistant_gen_text.text != "")')
+	              AND NOT jsonb_path_exists(lm.message, '$.content_blocks[*] ? (@.type == "function_tool_call")') THEN 'answered'
 	         ELSE 'failed'
 	       END AS state,
 	       CASE WHEN lr.completed_at IS NULL OR lm.created_at IS NULL OR lr.completed_at >= lm.created_at
@@ -73,11 +76,7 @@ const askStateSQL = `
 	     LIMIT 1
 	  ) lr ON true
 	  LEFT JOIN LATERAL (
-	    SELECT m.created_at, m.incomplete_reason,
-	           m.role = 'assistant'
-	           AND (m.incomplete_reason IS NULL OR m.incomplete_reason = 'reference_unavailable')
-	           AND jsonb_path_exists(m.message, '$.content_blocks[*] ? (@.type == "assistant_gen_text" && @.assistant_gen_text.text != "")')
-	           AND NOT jsonb_path_exists(m.message, '$.content_blocks[*] ? (@.type == "function_tool_call")') AS answered
+	    SELECT m.created_at, m.incomplete_reason, m.role, m.message
 	      FROM ask_messages m
 	     WHERE m.session_id = s.id
 	     ORDER BY m.turn DESC
@@ -516,7 +515,7 @@ func (s *Server) loadAskSessions(ctx context.Context, r *http.Request) (askSessi
 		row := askSessionRow{
 			ID: id.String(), Title: askTitle(rowTitle), Owner: owner, Created: created,
 			Place: newAskPlace(surface, channelID, channelName, report),
-			State: state, Tone: askStateTone(state), Preview: truncateRunes(plainAskText(preview), askPreviewLength),
+			State: state, Tone: askStateTone(state), Preview: plainAskPreview(preview, askPreviewLength),
 			Reason: askStateReason(state, runError, incomplete),
 		}
 		if tookMS != nil {
@@ -700,25 +699,53 @@ var (
 // as one line of plain text: link labels for links, no emphasis markers,
 // headings, quote or list markers, or code fences.
 func plainAskText(markdown string) string {
+	return plainAskTextLimit(markdown, 0)
+}
+
+func plainAskPreview(markdown string, limit int) string {
+	return truncateRunes(plainAskTextLimit(markdown, limit+1), limit)
+}
+
+func plainAskTextLimit(markdown string, maxRunes int) string {
 	var words []string
-	for _, line := range strings.Split(markdown, "\n") {
-		line = strings.TrimSpace(line)
-		if strings.HasPrefix(line, "```") {
-			continue
+	runes := 0
+	for rest := markdown; ; {
+		var line string
+		idx := strings.IndexByte(rest, '\n')
+		if idx >= 0 {
+			line = rest[:idx]
+			rest = rest[idx+1:]
+		} else {
+			line = rest
 		}
-		line = plainLinePrefix.ReplaceAllString(line, "")
-		line = plainMarkdownLink.ReplaceAllString(line, "$1")
-		line = plainSlackLink.ReplaceAllStringFunc(line, func(link string) string {
-			parts := plainSlackLink.FindStringSubmatch(link)
-			if parts[2] != "" {
-				return parts[2]
+		line = strings.TrimSpace(line)
+		if line != "" && !strings.HasPrefix(line, "```") {
+			line = plainLinePrefix.ReplaceAllString(line, "")
+			line = plainMarkdownLink.ReplaceAllString(line, "$1")
+			line = plainSlackLink.ReplaceAllStringFunc(line, func(link string) string {
+				parts := plainSlackLink.FindStringSubmatch(link)
+				if parts[2] != "" {
+					return parts[2]
+				}
+				return parts[1]
+			})
+			line = plainStrong.ReplaceAllString(line, "$1$2$3")
+			line = plainEmphasis.ReplaceAllString(line, "$1$2")
+			line = plainCode.ReplaceAllString(line, "$1")
+			for _, w := range strings.Fields(line) {
+				if len(words) > 0 {
+					runes++
+				}
+				words = append(words, w)
+				runes += utf8.RuneCountInString(w)
 			}
-			return parts[1]
-		})
-		line = plainStrong.ReplaceAllString(line, "$1$2$3")
-		line = plainEmphasis.ReplaceAllString(line, "$1$2")
-		line = plainCode.ReplaceAllString(line, "$1")
-		words = append(words, strings.Fields(line)...)
+			if maxRunes > 0 && runes >= maxRunes {
+				break
+			}
+		}
+		if idx < 0 {
+			break
+		}
 	}
 	return strings.Join(words, " ")
 }

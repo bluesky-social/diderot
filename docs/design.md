@@ -402,8 +402,9 @@ an administrator has paused them with the switch on the same page.
   Discord's runs the directory read, chosen-channel control loop, tail and
   daily re-reads, gateway (including Ask and thread summaries), and, while
   **Index documents** is on, a document worker for Discord attachments. Notion,
-  Zendesk, and Discord lend their image fetchers to the caption worker, which
-  claims a source's images only while its fetcher is lent. Push ingest
+  Zendesk, and Discord lend their image fetchers to the caption worker. Images
+  without a storage key require an available source fetcher; already mirrored
+  images can be claimed without one. Push ingest
   (`DIDEROT_SESSION_INGEST_SOURCE=push`) runs its session ingest worker without
   a connector.
 - **Each tool** implements `asktool.Tool`: its title and setup step, and the
