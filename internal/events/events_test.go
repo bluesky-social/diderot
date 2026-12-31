@@ -1913,3 +1913,50 @@ func TestUpsertConcurrentFirstInsertSessionSource(t *testing.T) {
 		t.Fatalf("expected exactly 1 events row for %s/%s, got %d", source, externalID, n)
 	}
 }
+
+func TestUpsertScopeChangeQueuesScopeSyncOnNonTextChunks(t *testing.T) {
+	pool := setupPool(t)
+	sink := NewDBSink(pool, nil)
+	ctx := context.Background()
+	occurred := time.Date(2026, 11, 1, 12, 0, 0, 0, time.UTC)
+
+	res, err := sink.Upsert(ctx, Event{
+		Source:     "slack",
+		ExternalID: "C-scope-nontext:1.1",
+		OccurredAt: occurred,
+		Body:       "check the attached screenshot",
+		Scope:      ScopeUnstamped,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var captionChunkID int64
+	if err := pool.QueryRow(ctx, `
+		INSERT INTO event_chunks (event_id, kind, chunk_idx, content, occurred_at, embedded_at, scope_sync_needed)
+		VALUES ($1, 'image_caption', 0, 'a dashboard screenshot', $2, now(), false)
+		RETURNING id
+	`, res.EventID, occurred).Scan(&captionChunkID); err != nil {
+		t.Fatal(err)
+	}
+
+	// Re-upsert with updated scope and IDENTICAL occurred_at: surviving non-text
+	// chunks must be flagged scope_sync_needed = true so Qdrant updates their scope.
+	if _, err := sink.Upsert(ctx, Event{
+		Source:     "slack",
+		ExternalID: "C-scope-nontext:1.1",
+		OccurredAt: occurred,
+		Body:       "check the attached screenshot",
+		Scope:      "slack-channel:C123",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	var syncNeeded bool
+	if err := pool.QueryRow(ctx, `SELECT scope_sync_needed FROM event_chunks WHERE id = $1`, captionChunkID).Scan(&syncNeeded); err != nil {
+		t.Fatal(err)
+	}
+	if !syncNeeded {
+		t.Fatal("surviving image_caption chunk was not queued for Qdrant scope sync after scope-only Upsert")
+	}
+}

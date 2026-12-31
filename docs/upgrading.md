@@ -29,9 +29,9 @@ migration step, and no migration is ever undone:
 - Back up the database before a release that has a migration, if you may
   want to go back ([Backup and restore](production.md#backup-and-restore)).
 - Older releases do not check for newer schema versions at startup and may
-  fail unpredictably against a migrated database. Avoid rolling updates
-  across releases that contain migrations (use Recreate, or back up before
-  upgrading).
+  fail unpredictably against a migrated database. Back up before upgrading,
+  then stop all old replicas before starting the new release (for example,
+  use Kubernetes `Recreate` rather than `RollingUpdate`).
 
 ## Settings that moved or were removed
 

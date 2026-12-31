@@ -18,8 +18,8 @@ import (
 const maxAdminFormBytes = 64 << 10
 const csrfCookieName = "diderot_admin_csrf"
 
-func issueCSRFToken(w http.ResponseWriter, r *http.Request) (string, error) {
-	return issueCSRFTokenCookie(w, r, csrfCookieName, "/admin/", true)
+func (s *Server) issueCSRFToken(w http.ResponseWriter, r *http.Request) (string, error) {
+	return issueCSRFTokenCookie(w, r, csrfCookieName, "/admin/", s.sessionCookieSecure)
 }
 
 func issueCSRFTokenCookie(w http.ResponseWriter, r *http.Request, name, path string, secure bool) (string, error) {

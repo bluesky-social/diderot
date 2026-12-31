@@ -15,6 +15,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/prometheus/client_golang/prometheus"
 
+	"github.com/bluesky-social/diderot/internal/events"
 	"github.com/bluesky-social/diderot/internal/qdrantstore"
 )
 
@@ -565,6 +566,7 @@ func (s *Service) pendingScope(ctx context.Context) int64 {
 }
 
 func truncate(value string, limit int) string {
+	value = events.SanitizeText(value)
 	runes := []rune(value)
 	if len(runes) <= limit {
 		return value

@@ -316,7 +316,7 @@ func (s *Server) handleSlackChannels(w http.ResponseWriter, r *http.Request) {
 	// A search that matches nothing still shows the search, not the empty
 	// install's page.
 	data.Connected = counts.All > 0 || data.Search != ""
-	if data.CSRFToken, err = issueCSRFToken(w, r); err != nil {
+	if data.CSRFToken, err = s.issueCSRFToken(w, r); err != nil {
 		http.Error(w, "CSRF token failed", http.StatusInternalServerError)
 		return
 	}
@@ -537,7 +537,7 @@ func (s *Server) handleSlackSource(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	data.ImageReplayElsewhere = active && activeOwner != id
-	csrfToken, err := issueCSRFToken(w, r)
+	csrfToken, err := s.issueCSRFToken(w, r)
 	if err != nil {
 		s.sourcePageError(w, "CSRF token", err)
 		return

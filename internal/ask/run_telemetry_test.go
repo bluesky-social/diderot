@@ -3,8 +3,10 @@ package ask
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/cloudwego/eino/components/model"
 	"github.com/cloudwego/eino/schema"
@@ -121,6 +123,10 @@ func TestRunTelemetryStoreRoundTrip(t *testing.T) {
 }
 
 func TestBoundedTelemetryError(t *testing.T) {
-	got := boundedTelemetryError(errors.New(string(make([]byte, telemetryErrorLimit+10))))
+	got := boundedTelemetryError(errors.New(strings.Repeat("a", telemetryErrorLimit+10)))
 	require.Len(t, got, telemetryErrorLimit)
+
+	sanitized := boundedTelemetryError(errors.New("bad\x00err\xe2\x80"))
+	require.NotContains(t, sanitized, "\x00")
+	require.True(t, utf8.ValidString(sanitized))
 }

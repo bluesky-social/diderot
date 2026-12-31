@@ -103,3 +103,61 @@ func TestDocumentBackfillRequestLifecycle(t *testing.T) {
 		t.Errorf("disabled config = enabled %v cursor %v", cfg.DocIngestEnabled, cfg.DocBackfillCursor)
 	}
 }
+
+func TestBackfillDocumentsResetDeletesDocumentImageCaptions(t *testing.T) {
+	pool := getChannelConfigPool(t)
+	store := newTestStore(t, pool, nil, nil)
+	ctx := context.Background()
+
+	if err := store.SetDocIngestEnabled(ctx, "CDOC", true, "test"); err != nil {
+		t.Fatal(err)
+	}
+	var eventID int64
+	if err := pool.QueryRow(ctx, `
+		INSERT INTO events (source, external_id, occurred_at, body, raw, scope)
+		VALUES ('slack', 'CDOC:100.1', now(), 'see docx', '{"files":[]}'::jsonb, 'slack-channel:CDOC')
+		RETURNING id
+	`).Scan(&eventID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `
+		INSERT INTO slack_message_details (event_id, channel_id, has_files, occurred_at)
+		VALUES ($1, 'CDOC', true, now())
+	`, eventID); err != nil {
+		t.Fatal(err)
+	}
+	var docID int64
+	if err := pool.QueryRow(ctx, `
+		INSERT INTO event_documents (event_id, source_file_id, filename, media_type, doc_format, occurred_at)
+		VALUES ($1, 'F1', 'spec.docx', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', 'docx', now())
+		RETURNING id
+	`, eventID).Scan(&docID); err != nil {
+		t.Fatal(err)
+	}
+	var captionChunkID int64
+	if err := pool.QueryRow(ctx, `
+		INSERT INTO event_chunks (event_id, kind, chunk_idx, content, occurred_at)
+		VALUES ($1, 'image_caption', 0, 'diagram from docx', now())
+		RETURNING id
+	`, eventID).Scan(&captionChunkID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `
+		INSERT INTO event_images (event_id, source_image_id, media_type, occurred_at, event_document_id, chunk_id)
+		VALUES ($1, 'F1/word/media/image1.png', 'image/png', now(), $2, $3)
+	`, eventID, docID, captionChunkID); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := BackfillDocuments(ctx, pool, DocumentBackfillOptions{ChannelID: "CDOC", SinceID: 0, Reset: true}); err != nil {
+		t.Fatalf("BackfillDocuments(Reset: true): %v", err)
+	}
+
+	var remainingCaptions int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM event_chunks WHERE id = $1`, captionChunkID).Scan(&remainingCaptions); err != nil {
+		t.Fatal(err)
+	}
+	if remainingCaptions != 0 {
+		t.Fatalf("DOCX image_caption chunk %d was orphaned by BackfillDocuments(Reset: true)", captionChunkID)
+	}
+}

@@ -639,13 +639,14 @@ func (w *Worker) commit(ctx context.Context, row *claimRow, in commitInput) erro
 	// Build the context prefix from data we already have on the row.
 	sharer, channelName, dateStr := w.chunkContext(ctx, tx, row)
 	for i, c := range in.chunks {
-		prefix := ContextPrefix(row.filename, sharer, channelName, dateStr, c)
+		prefix := events.SanitizeText(ContextPrefix(row.filename, sharer, channelName, dateStr, c))
+		content := events.SanitizeText(c.Content)
 		if _, err := tx.Exec(ctx, `
 			INSERT INTO event_chunks
 				(event_id, kind, chunk_idx, content, context_prefix, event_document_id, occurred_at)
 			VALUES ($1, 'document_text', $2, $3, $4, $5,
 			        (SELECT occurred_at FROM events WHERE id = $1))
-		`, row.eventID, i, c.Content, prefix, row.documentID); err != nil {
+		`, row.eventID, i, content, prefix, row.documentID); err != nil {
 			return fmt.Errorf("insert chunk %d: %w", i, err)
 		}
 	}

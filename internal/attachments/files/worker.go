@@ -740,6 +740,7 @@ func (w *Worker) commitCaption(
 
 	// Step 2: allocate chunk_idx + INSERT. The COALESCE handles
 	// the first-image case where MAX returns NULL.
+	flatContent = events.SanitizeText(flatContent)
 	var chunkID int64
 	err = tx.QueryRow(ctx, `
 		INSERT INTO event_chunks

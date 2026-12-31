@@ -287,3 +287,73 @@ func TestPrivacyServiceListsOnlyOwnerWithPagination(t *testing.T) {
 		t.Fatalf("second page = %+v", second)
 	}
 }
+
+func TestSessionPrivacyAndPolicyRestampQueueQdrantScopeSync(t *testing.T) {
+	store, pool := newTestStore(t)
+	ctx := context.Background()
+	owner := "sync-owner@example.com"
+	ch := change(1, "ses-sync-1", owner, "codex")
+	if _, err := store.UpsertChanges(ctx, []SessionChange{ch}, admitAll); err != nil {
+		t.Fatal(err)
+	}
+
+	var eventID int64
+	if err := pool.QueryRow(ctx, `
+		INSERT INTO events (source, external_id, occurred_at, body, raw, scope, updated_at)
+		VALUES ('agent_session', $1, now(), 'summary', '{"event_kind":"native_session"}'::jsonb, $2, now() - interval '1 hour')
+		RETURNING id
+	`, ch.SessionID+":session", events.ScopeOwner(owner)).Scan(&eventID); err != nil {
+		t.Fatal(err)
+	}
+	var chunkID int64
+	if err := pool.QueryRow(ctx, `
+		INSERT INTO event_chunks (event_id, chunk_idx, content, occurred_at, embedded_at, scope_sync_needed)
+		VALUES ($1, 0, 'summary', now(), now(), false)
+		RETURNING id
+	`, eventID).Scan(&chunkID); err != nil {
+		t.Fatal(err)
+	}
+	var beforeUpdated time.Time
+	if err := pool.QueryRow(ctx, `SELECT updated_at FROM events WHERE id = $1`, eventID).Scan(&beforeUpdated); err != nil {
+		t.Fatal(err)
+	}
+
+	// Toggle private -> shared via SetSessions: must queue scope_sync_needed and bump updated_at.
+	svc, err := NewPrivacyService(store, DefaultPolicy())
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := svc.SetSessions(ctx, owner, []SessionRef{{Client: ch.Client, SessionID: ch.SessionID}}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.EventUpdates != 1 {
+		t.Fatalf("SetSessions EventUpdates = %d, want 1", res.EventUpdates)
+	}
+	var scope string
+	var afterUpdated time.Time
+	var syncNeeded bool
+	if err := pool.QueryRow(ctx, `SELECT scope, updated_at FROM events WHERE id = $1`, eventID).Scan(&scope, &afterUpdated); err != nil {
+		t.Fatal(err)
+	}
+	if err := pool.QueryRow(ctx, `SELECT scope_sync_needed FROM event_chunks WHERE id = $1`, chunkID).Scan(&syncNeeded); err != nil {
+		t.Fatal(err)
+	}
+	if scope != events.ScopeInternal || !syncNeeded || !afterUpdated.After(beforeUpdated) {
+		t.Fatalf("after SetSessions: scope=%q syncNeeded=%v updated=%v (before %v)", scope, syncNeeded, afterUpdated, beforeUpdated)
+	}
+
+	// Reset sync flag and restamp via restampSessionScopeSQL (shared -> private).
+	if _, err := pool.Exec(ctx, `UPDATE event_chunks SET scope_sync_needed = false WHERE id = $1`, chunkID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, restampSessionScopeSQL, events.ScopeOwner(owner), ch.SessionID+":session", ch.SessionID+":records:", chunkEventKind); err != nil {
+		t.Fatal(err)
+	}
+	if err := pool.QueryRow(ctx, `SELECT scope_sync_needed FROM event_chunks WHERE id = $1`, chunkID).Scan(&syncNeeded); err != nil {
+		t.Fatal(err)
+	}
+	if !syncNeeded {
+		t.Fatalf("restampSessionScopeSQL did not set event_chunks.scope_sync_needed = true")
+	}
+}

@@ -17,7 +17,8 @@ var orderedItemPattern = regexp.MustCompile(`^[0-9]+\.\s+`)
 func renderAskMarkdown(text string, slackSurface bool) template.HTML {
 	lines := strings.Split(strings.ReplaceAll(text, "\r\n", "\n"), "\n")
 	var out strings.Builder
-	var list, fence string
+	var list string
+	inFence := false
 	closeList := func() {
 		if list != "" {
 			out.WriteString("</" + list + ">\n")
@@ -26,22 +27,23 @@ func renderAskMarkdown(text string, slackSurface bool) template.HTML {
 	}
 	for _, line := range lines {
 		trimmed := strings.TrimSpace(line)
-		if strings.HasPrefix(trimmed, "```") {
+		if (!inFence && strings.HasPrefix(trimmed, "```")) || (inFence && len(trimmed) >= 3 && strings.Trim(trimmed, "`") == "") {
 			closeList()
-			if fence == "" {
-				fence = strings.TrimSpace(strings.TrimPrefix(trimmed, "```"))
+			if !inFence {
+				inFence = true
+				lang := strings.TrimSpace(strings.TrimPrefix(trimmed, "```"))
 				out.WriteString("<pre><code")
-				if fence != "" {
-					out.WriteString(` class="language-` + template.HTMLEscapeString(fence) + `"`)
+				if lang != "" {
+					out.WriteString(` class="language-` + template.HTMLEscapeString(lang) + `"`)
 				}
 				out.WriteString(">")
 			} else {
 				out.WriteString("</code></pre>\n")
-				fence = ""
+				inFence = false
 			}
 			continue
 		}
-		if fence != "" {
+		if inFence {
 			out.WriteString(template.HTMLEscapeString(line))
 			out.WriteByte('\n')
 			continue
@@ -82,7 +84,7 @@ func renderAskMarkdown(text string, slackSurface bool) template.HTML {
 		out.WriteString("<p>" + renderAskInline(line, slackSurface) + "</p>\n")
 	}
 	closeList()
-	if fence != "" {
+	if inFence {
 		out.WriteString("</code></pre>\n")
 	}
 	return template.HTML(out.String()) // #nosec G203 -- all text and attributes are escaped above.

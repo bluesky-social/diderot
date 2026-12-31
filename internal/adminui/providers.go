@@ -256,7 +256,7 @@ func (s *Server) handleNewProvider(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) renderNewProvider(w http.ResponseWriter, r *http.Request, data newProviderData, code int) {
-	token, err := issueCSRFToken(w, r)
+	token, err := s.issueCSRFToken(w, r)
 	if err != nil {
 		http.Error(w, "CSRF token failed", http.StatusInternalServerError)
 		return
@@ -409,7 +409,7 @@ func keyHelp(kind modelregistry.Kind) string {
 
 // renderProvider fills in the page around data's form and renders it.
 func (s *Server) renderProvider(w http.ResponseWriter, r *http.Request, data providerData, code int) {
-	token, err := issueCSRFToken(w, r)
+	token, err := s.issueCSRFToken(w, r)
 	if err != nil {
 		http.Error(w, "CSRF token failed", http.StatusInternalServerError)
 		return

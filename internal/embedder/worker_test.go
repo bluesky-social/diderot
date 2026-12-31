@@ -940,3 +940,27 @@ func TestWriteBackTimeoutRollsBackAndReleasesLock(t *testing.T) {
 		t.Fatalf("delete remained blocked after timeout: %v", err)
 	}
 }
+
+func TestBumpFailureSanitizesInvalidUTF8AndNulBytes(t *testing.T) {
+	pool := setupWritebackDB(t)
+	seedWritebackEvent(t, pool, "bad-err", events.ScopePublic)
+	rows := writebackRows(t, pool)
+
+	w := &Worker{Pool: pool}
+	// Simulate an HTTP error body truncated mid-UTF-8 rune and containing a literal NUL byte.
+	badCause := errors.New("HTTP 400: bad input \x00 trailing cut \xe2\x80")
+	if err := w.bumpFailure(context.Background(), rows[0].id, badCause); err != nil {
+		t.Fatalf("bumpFailure rejected unsanitized error body: %v", err)
+	}
+	var count int
+	var lastFailure string
+	if err := pool.QueryRow(context.Background(), `SELECT failure_count, last_failure FROM event_chunks WHERE id = $1`, rows[0].id).Scan(&count, &lastFailure); err != nil {
+		t.Fatal(err)
+	}
+	if count != 1 {
+		t.Fatalf("failure_count = %d, want 1", count)
+	}
+	if lastFailure == "" {
+		t.Fatal("last_failure should be recorded")
+	}
+}

@@ -173,9 +173,12 @@ func applySessionPrivacyTx(ctx context.Context, tx pgx.Tx, owner string, session
 		return fmt.Errorf("sessioningest: %w: %s/%s", ErrSessionNotFound, session.Client, session.SessionID)
 	}
 	result.CandidateUpdates++
-	eventTag, err := tx.Exec(ctx, `
+	var updatedEvents int64
+	if err := tx.QueryRow(ctx, `
+		WITH changed AS (
 			UPDATE events
-			   SET scope = $2
+			   SET scope = $2,
+			       updated_at = now()
 			 WHERE source = 'agent_session' AND deleted = false
 			   AND scope IS DISTINCT FROM $2
 			   AND (
@@ -185,16 +188,27 @@ func applySessionPrivacyTx(ctx context.Context, tx pgx.Tx, owner string, session
 			       (starts_with(external_id, $1 || ':records:')
 			        AND raw->>'event_kind' = 'native_session_chunk')
 			   )
-	`, session.SessionID, scope)
-	if err != nil {
+			RETURNING id
+		), queued AS (
+			UPDATE event_chunks
+			   SET scope_sync_needed = true,
+			       scope_sync_attempts = 0,
+			       scope_sync_next_attempt_at = now(),
+			       scope_sync_last_error = NULL
+			  FROM changed
+			 WHERE event_chunks.event_id = changed.id
+			RETURNING event_chunks.id
+		)
+		SELECT count(*) FROM changed
+	`, session.SessionID, scope).Scan(&updatedEvents); err != nil {
 		return fmt.Errorf("sessioningest: restamp session events: %w", err)
 	}
-	result.EventUpdates += eventTag.RowsAffected()
+	result.EventUpdates += updatedEvents
 	if _, err := tx.Exec(ctx, `
 		INSERT INTO session_privacy_audit
 		       (owner, client, session_id, owner_only, actor, event_updates)
 		VALUES ($1, $2, $3, $4, $1, $5)
-	`, owner, session.Client, session.SessionID, ownerOnly, eventTag.RowsAffected()); err != nil {
+	`, owner, session.Client, session.SessionID, ownerOnly, updatedEvents); err != nil {
 		return fmt.Errorf("sessioningest: audit session privacy: %w", err)
 	}
 	result.SessionUpdates++

@@ -493,3 +493,49 @@ func TestUpsertChangesScopedAt_SkipsRecordCountOverflowAndCommitsRestOfPage(t *t
 		t.Fatalf("cursor = %d, want it advanced to %d", afterCursor.ChangeSeq, cursor.ChangeSeq+2)
 	}
 }
+
+func TestUpsertChangesScopedAt_InvalidVisibilityScopeDoesNotMutateBindingOrRetirePriorOwner(t *testing.T) {
+	store, pool := newTestStore(t)
+	ctx := context.Background()
+
+	const (
+		sesID  = "ses-invalid-scope-rebind"
+		oldOwn = "old-owner@example.com"
+		newOwn = "new-owner@example.com"
+		client = "codex"
+	)
+
+	// Seed a valid candidate owned by oldOwn.
+	if _, err := store.UpsertChanges(ctx, []SessionChange{change(1, sesID, oldOwn, client)}, admitAll); err != nil {
+		t.Fatal(err)
+	}
+
+	cursor, err := store.GetCursor(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A change naming newOwn for the same session_id, with an invalid visibility scope,
+	// must be skipped BEFORE rebinding session_ingest_bindings or deleting oldOwn's candidate.
+	bad := change(cursor.ChangeSeq+1, sesID, newOwn, client)
+	_, skipped, err := store.UpsertChangesScopedAt(ctx, []SessionChange{bad}, cursor.ChangeSeq, cursor.ChangeSeq+1, func(SessionChange) ChangePolicy {
+		return ChangePolicy{Admitted: true, VisibilityScope: "owner:someone-else@example.com"}
+	})
+	if err != nil {
+		t.Fatalf("UpsertChangesScopedAt: %v", err)
+	}
+	if len(skipped) != 1 || !errors.Is(skipped[0].Err, ErrInvalidVisibilityScope) {
+		t.Fatalf("skipped = %+v, want ErrInvalidVisibilityScope", skipped)
+	}
+
+	// Verify oldOwn's binding and candidate are completely intact.
+	var boundOwner string
+	if err := pool.QueryRow(ctx, `SELECT owner_canonical FROM session_ingest_bindings WHERE session_id = $1`, sesID).Scan(&boundOwner); err != nil {
+		t.Fatalf("query binding: %v", err)
+	}
+	if boundOwner != CanonicalOwner(oldOwn) {
+		t.Fatalf("binding owner mutated to %q, want %q", boundOwner, CanonicalOwner(oldOwn))
+	}
+	if _, err := store.LoadCandidate(ctx, Identity{Owner: oldOwn, Client: client, SessionID: sesID}); err != nil {
+		t.Fatalf("prior owner's candidate was retired on skipped invalid scope: %v", err)
+	}
+}

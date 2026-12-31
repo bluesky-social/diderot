@@ -370,7 +370,7 @@ func TestSourcesBrowserMutationWorkflow(t *testing.T) {
 	require.NoError(t, err)
 	mux := http.NewServeMux()
 	require.NoError(t, server.Mount(mux))
-	csrfToken, err := issueCSRFToken(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "https://diderot.test/admin/", nil))
+	csrfToken, err := server.issueCSRFToken(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "https://diderot.test/admin/", nil))
 	require.NoError(t, err)
 	require.True(t, validCSRFToken(csrfToken))
 

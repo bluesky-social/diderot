@@ -29,3 +29,12 @@ func TestSlackMarkdownDoesNotRewriteBullets(t *testing.T) {
 	assert.Contains(t, got, "<li>first</li>")
 	assert.Contains(t, got, "<li>second</li>")
 }
+
+func TestRenderAskMarkdownUnlabelledCodeFence(t *testing.T) {
+	got := string(renderAskMarkdown("```\n- not a list\n```go\n<tag>\n```\nafter", false))
+	assert.Equal(t, 1, strings.Count(got, "<pre><code>"), "must open exactly one <pre><code> block: %s", got)
+	assert.Equal(t, 1, strings.Count(got, "</code></pre>"), "must close the code block: %s", got)
+	assert.NotContains(t, got, "<ul>", "lines inside unlabelled fence must not be parsed as markdown: %s", got)
+	assert.Contains(t, got, "- not a list\n```go\n&lt;tag&gt;\n</code></pre>")
+	assert.Contains(t, got, "<p>after</p>")
+}

@@ -288,11 +288,15 @@ func (w *ThreadWorker) WalkOne(ctx context.Context, c *ThreadClaim) error {
 			}
 			disp, ingErr := w.backfill.ingestMessageCore(ctx, c.ChannelID, msg, ingestPathThreadSync)
 			if ingErr != nil {
-				w.metrics.messages.WithLabelValues("parse_error").Inc()
-				w.logger.Warn("thread worker: ingest reply failed; skipping",
-					"channel", c.ChannelID, "thread_ts", c.ThreadTS,
-					"ts", msg.Timestamp, "err", ingErr)
-				continue
+				var parseErr parseMessageError
+				if errors.As(ingErr, &parseErr) {
+					w.metrics.messages.WithLabelValues("parse_error").Inc()
+					w.logger.Warn("thread worker: parse reply failed; skipping",
+						"channel", c.ChannelID, "thread_ts", c.ThreadTS,
+						"ts", msg.Timestamp, "err", ingErr)
+					continue
+				}
+				return fmt.Errorf("ingest reply %s: %w", msg.Timestamp, ingErr)
 			}
 			w.metrics.messages.WithLabelValues(disp).Inc()
 		}

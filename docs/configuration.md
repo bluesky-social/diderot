@@ -204,7 +204,7 @@ static tokens in static mode ([auth](auth.md#local-sign-in)).
 | `DIDEROT_BROWSER_SESSION_KEYS_FILE` | none | A file holding the value of `DIDEROT_BROWSER_SESSION_KEYS`, read at startup, for keys mounted as a file. Set one or the other, not both. |
 | `DIDEROT_BROWSER_SESSION_TTL` | `12h` | Absolute session lifetime, at most `168h`. |
 | `DIDEROT_BROWSER_SESSION_IDLE_TIMEOUT` | `1h` | A session unused this long ends. At most the TTL. |
-| `DIDEROT_BROWSER_SESSION_INSECURE_COOKIE` | `false` | For local development over plain HTTP: drop `Secure` from the session cookie and the sign-in, sign-out, and `/sessions` CSRF cookies. Requires a `DIDEROT_PUBLIC_URL` on a literal loopback IP (`http://127.0.0.1:9091`). |
+| `DIDEROT_BROWSER_SESSION_INSECURE_COOKIE` | `false` | For local development over plain HTTP: drop `Secure` from the session cookie and CSRF cookies. Requires a `DIDEROT_PUBLIC_URL` on a literal loopback IP (`http://127.0.0.1:9091`). |
 
 Setting any `DIDEROT_BROWSER_OIDC_*` variable without
 `DIDEROT_BROWSER_AUTH=oidc`, or `DIDEROT_BROWSER_SESSION_TTL`, `_IDLE_TIMEOUT`,

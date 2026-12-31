@@ -460,7 +460,7 @@ func (s *Server) handleFailures(w http.ResponseWriter, r *http.Request) {
 	page, _ := strconv.Atoi(query.Get("page"))
 	data.Items, data.Pages = pageOfFailures(items, page, query)
 
-	token, err := issueCSRFToken(w, r)
+	token, err := s.issueCSRFToken(w, r)
 	if err != nil {
 		s.logger.Error("admin failures CSRF token failed", "err", err)
 		http.Error(w, "CSRF token failed", http.StatusInternalServerError)

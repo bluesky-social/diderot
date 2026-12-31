@@ -527,6 +527,7 @@ func (s *DBSink) upsertTx(ctx context.Context, e Event, sideWrite SideWrite) (Up
 		existing AS MATERIALIZED (
 			SELECT id,
 			       ` + chunksDirtyCondition + ` AS chunks_dirty,
+			       (scope IS DISTINCT FROM @scope) AS scope_dirty,
 			       ` + rowDirtyCondition + ` AS row_dirty,
 			       ` + staleCondition + ` AS stale
 			  FROM events
@@ -556,13 +557,14 @@ func (s *DBSink) upsertTx(ctx context.Context, e Event, sideWrite SideWrite) (Up
 			 WHERE e.id = existing.id
 			   AND existing.row_dirty
 			   AND NOT existing.stale
-			RETURNING e.id, existing.chunks_dirty
+			RETURNING e.id, existing.chunks_dirty, existing.scope_dirty
 		)
 		SELECT
 			(SELECT id FROM ins)      AS inserted_id,
 			(SELECT id FROM existing) AS existing_id,
 			EXISTS (SELECT 1 FROM upd) AS row_updated,
 			COALESCE((SELECT chunks_dirty FROM upd), false) AS chunks_dirty,
+			COALESCE((SELECT scope_dirty FROM upd), false) AS scope_dirty,
 			COALESCE((SELECT stale FROM existing), false) AS stale
 	`
 	// expectedUpdatedAt stays an untyped nil (-> SQL NULL) when the
@@ -597,6 +599,7 @@ func (s *DBSink) upsertTx(ctx context.Context, e Event, sideWrite SideWrite) (Up
 		existingID  *int64
 		rowUpdated  bool
 		chunksDirty bool
+		scopeDirty  bool
 		stale       bool
 	)
 	// Concurrent-first-insert race: two transactions upserting the same
@@ -618,7 +621,7 @@ func (s *DBSink) upsertTx(ctx context.Context, e Event, sideWrite SideWrite) (Up
 	// attempts) still errors instead of spinning forever.
 	const maxUpsertAttempts = 3
 	for attempt := 1; attempt <= maxUpsertAttempts; attempt++ {
-		err = tx.QueryRow(ctx, upsertSQL, args).Scan(&insertedID, &existingID, &rowUpdated, &chunksDirty, &stale)
+		err = tx.QueryRow(ctx, upsertSQL, args).Scan(&insertedID, &existingID, &rowUpdated, &chunksDirty, &scopeDirty, &stale)
 		if err != nil {
 			return UpsertResult{}, nil, fmt.Errorf("events: upsert row: %w", err)
 		}
@@ -735,8 +738,8 @@ func (s *DBSink) upsertTx(ctx context.Context, e Event, sideWrite SideWrite) (Up
 			       scope_sync_last_error = NULL
 			 WHERE event_id = $1
 			   AND kind <> 'text'
-			   AND occurred_at IS DISTINCT FROM $2
-		`, eventID, e.OccurredAt); err != nil {
+			   AND ($3 OR occurred_at IS DISTINCT FROM $2)
+		`, eventID, e.OccurredAt, scopeDirty); err != nil {
 			return UpsertResult{}, nil, fmt.Errorf("events: refresh non-text chunk recency: %w", err)
 		}
 
