@@ -33,6 +33,7 @@ const (
 	ReferenceChunkID        ReferenceKind = "chunk_id"
 	ReferenceZendeskURL     ReferenceKind = "zendesk_url"
 	ReferenceNotionPage     ReferenceKind = "notion_page"
+	ReferenceGitHubItem     ReferenceKind = "github_item"
 )
 
 // CorpusReference is the parsed, source-neutral handle from user input.
@@ -151,6 +152,13 @@ func ParseReferences(input string, linearTeams map[string]struct{}) []CorpusRefe
 			// managed roots; resolve them verbatim when readable in the corpus
 			// without blocking Ask from searching or using web_fetch otherwise.
 			addWithRole(start, end, CorpusReference{Kind: ReferenceNotionPage, Value: pageID, Raw: rawURL}, ReferenceSupporting)
+			continue
+		}
+		if ghID, ok := parseGitHubURL(rawURL); ok {
+			// GitHub URLs often reference external repositories; resolve
+			// verbatim when the repository is indexed and readable without
+			// blocking Ask from searching or using web_fetch otherwise.
+			addWithRole(start, end, CorpusReference{Kind: ReferenceGitHubItem, Value: ghID, Raw: rawURL}, ReferenceSupporting)
 		}
 	}
 
@@ -220,7 +228,27 @@ var (
 	zendeskArticlePathRE = regexp.MustCompile(`^/hc/([a-zA-Z0-9-]+)/articles/([1-9][0-9]*)(?:-[^/]*)?/?$`)
 	notionHex32RE        = regexp.MustCompile(`(?i)^([0-9a-f]{8})([0-9a-f]{4})([0-9a-f]{4})([0-9a-f]{4})([0-9a-f]{12})$`)
 	notionUUIDRE         = regexp.MustCompile(`(?i)^([0-9a-f]{8})-([0-9a-f]{4})-([0-9a-f]{4})-([0-9a-f]{4})-([0-9a-f]{12})$`)
+	githubItemPathRE     = regexp.MustCompile(`^/([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)/(pull|issues|discussions)/([1-9][0-9]*)(?:/.*)?$`)
 )
+
+// parseGitHubURL extracts the canonical external_id ("owner/repo/pull/123",
+// "owner/repo/issues/456", or "owner/repo/discussions/789") from a github.com
+// URL. Releases and arbitrary repo paths return ok=false.
+func parseGitHubURL(raw string) (string, bool) {
+	u, err := url.Parse(raw)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.User != nil || u.Port() != "" {
+		return "", false
+	}
+	host := strings.ToLower(u.Hostname())
+	if host != "github.com" && host != "www.github.com" {
+		return "", false
+	}
+	m := githubItemPathRE.FindStringSubmatch(u.Path)
+	if m == nil {
+		return "", false
+	}
+	return strings.ToLower(m[1]) + "/" + strings.ToLower(m[2]) + "/" + m[3] + "/" + m[4], true
+}
 
 // parseNotionURL extracts a canonical lowercase hyphenated Notion page UUID
 // from standard notion.so / *.notion.site page URLs (including ?p=<id> database

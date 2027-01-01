@@ -87,6 +87,7 @@ func canonicalKey(source, value string) Key {
 		{"notion-bot:", "notion_bot"},
 		{"notion:", "notion_user"},
 		{"linear:", "linear_user"},
+		{"github:", "github_user"},
 		{"zendesk:", "zendesk_user"},
 		{"discord:", "discord_user"},
 	} {

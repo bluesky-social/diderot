@@ -13,7 +13,8 @@ states the constraint itself.
 Diderot answers questions about an organization's written knowledge. Connectors
 ingest sources into one typed Postgres event log (`events.source`): `slack`,
 `agent_session` (summaries of coding-agent sessions, from a session feed or
-HTTP push), `notion`, `linear`, `zendesk`, `markdown` (the files of a
+HTTP push), `notion`, `linear`, `github` (pull requests, issues, and
+discussions of configured repositories), `zendesk`, `markdown` (the files of a
 mounted folder), and `discord` (the chosen channels of the servers a bot is
 in). Harness and inference provider
 are provenance, not separate session sources. Postgres is the source of truth;
@@ -70,7 +71,7 @@ internal/
   asktool/            the Tool interface for connectors that give Ask tools (web, code search), and the registry
   askconn/            tool connections: the MCP servers administrators give Ask, their settings and Test
   automation/         the Automation interface for connectors that run Ask on a trigger (PagerDuty), and the registry
-  connector/          slack, notion, linear, zendesk, sessionfeed, markdown, discord
+  connector/          slack, notion, linear, github, zendesk, sessionfeed, markdown, discord
   attachments/        the caption (files/) and document (docs/) workers that sources lend fetchers to
   clientcmd/          the client commands both binaries mount
   client/             the client's sign-in (MCP authorization discovery, OAuth, saved token)

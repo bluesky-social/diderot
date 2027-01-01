@@ -17,12 +17,13 @@
                 "agent_session",
                 "notion",
                 "linear",
+                "github",
                 "zendesk",
                 "markdown"
               ],
               "type": "string"
             },
-            "description": "Limit the search to these sources. With none given, every source is searched, each ranked on its own. 'slack' = indexed channel messages plus messages sent directly to Diderot; one-to-one and group DMs between other people are never indexed. 'discord' = messages, threads and forum posts from the Discord server channels this deployment indexes. 'agent_session' = canonical summaries of redacted coding-agent session transcripts. Use agent_session for technical, engineering, research, review, and operational work, including reasoning and resolutions that may not appear in slack. 'notion' = internal Notion pages: docs, runbooks, specs, design/product docs, and structured database rows. Use notion for documented decisions, processes, specs, and reference material. 'linear' = engineering issue tracker: tasks, bugs, projects, and their discussion threads. 'zendesk' = indexed customer support tickets, individual replies/internal notes, and Help Center articles with available attachment content. Use zendesk for support reports and guidance, not engineering work items. 'markdown' = Markdown documents from a folder this deployment indexes.",
+            "description": "Limit the search to these sources. With none given, every source is searched, each ranked on its own. 'slack' = indexed channel messages plus messages sent directly to Diderot; one-to-one and group DMs between other people are never indexed. 'discord' = messages, threads and forum posts from the Discord server channels this deployment indexes. 'agent_session' = canonical summaries of redacted coding-agent session transcripts. Use agent_session for technical, engineering, research, review, and operational work, including reasoning and resolutions that may not appear in slack. 'notion' = internal Notion pages: docs, runbooks, specs, design/product docs, and structured database rows. Use notion for documented decisions, processes, specs, and reference material. 'linear' = engineering issue tracker: tasks, bugs, projects, and their discussion threads. 'github' = GitHub pull requests (descriptions, review threads, changed file paths), issues, and discussions from indexed repositories. Use github for why changes were made, design trade-offs in PR reviews, and issue discussions. 'zendesk' = indexed customer support tickets, individual replies/internal notes, and Help Center articles with available attachment content. Use zendesk for support reports and guidance, not engineering work items. 'markdown' = Markdown documents from a folder this deployment indexes.",
             "type": "array"
           },
           "actors": {
@@ -75,12 +76,13 @@
                 "agent_session",
                 "notion",
                 "linear",
+                "github",
                 "zendesk",
                 "markdown"
               ],
               "type": "string"
             },
-            "description": "Limit the list to these sources. 'slack' = indexed channel messages plus messages sent directly to Diderot; one-to-one and group DMs between other people are never indexed. 'discord' = messages, threads and forum posts from the Discord server channels this deployment indexes. 'agent_session' = canonical summaries of redacted coding-agent session transcripts. Use agent_session for technical, engineering, research, review, and operational work, including reasoning and resolutions that may not appear in slack. 'notion' = internal Notion pages: docs, runbooks, specs, design/product docs, and structured database rows. Use notion for documented decisions, processes, specs, and reference material. 'linear' = engineering issue tracker: tasks, bugs, projects, and their discussion threads. 'zendesk' = indexed customer support tickets, individual replies/internal notes, and Help Center articles with available attachment content. Use zendesk for support reports and guidance, not engineering work items. 'markdown' = Markdown documents from a folder this deployment indexes.",
+            "description": "Limit the list to these sources. 'slack' = indexed channel messages plus messages sent directly to Diderot; one-to-one and group DMs between other people are never indexed. 'discord' = messages, threads and forum posts from the Discord server channels this deployment indexes. 'agent_session' = canonical summaries of redacted coding-agent session transcripts. Use agent_session for technical, engineering, research, review, and operational work, including reasoning and resolutions that may not appear in slack. 'notion' = internal Notion pages: docs, runbooks, specs, design/product docs, and structured database rows. Use notion for documented decisions, processes, specs, and reference material. 'linear' = engineering issue tracker: tasks, bugs, projects, and their discussion threads. 'github' = GitHub pull requests (descriptions, review threads, changed file paths), issues, and discussions from indexed repositories. Use github for why changes were made, design trade-offs in PR reviews, and issue discussions. 'zendesk' = indexed customer support tickets, individual replies/internal notes, and Help Center articles with available attachment content. Use zendesk for support reports and guidance, not engineering work items. 'markdown' = Markdown documents from a folder this deployment indexes.",
             "type": "array"
           },
           "actors": {
@@ -469,6 +471,7 @@
     "session_feed",
     "notion",
     "linear",
+    "github",
     "zendesk",
     "markdown"
   ],
@@ -480,6 +483,7 @@
   "connector_titles": {
     "discord": "Discord",
     "example": "Example",
+    "github": "GitHub",
     "linear": "Linear",
     "markdown": "Markdown folder",
     "notion": "Notion",
@@ -490,5 +494,5 @@
     "tavily": "Web search",
     "zendesk": "Zendesk"
   },
-  "sources_prompt": "- `slack` — indexed channel messages plus messages sent directly to Diderot; one-to-one and group DMs between other people are never indexed.\n- `discord` — messages, threads and forum posts from the Discord server channels this deployment indexes.\n- `agent_session` — canonical summaries of redacted coding-agent session transcripts. Use agent_session for technical, engineering, research, review, and operational work, including reasoning and resolutions that may not appear in slack.\n- `notion` — internal Notion pages: docs, runbooks, specs, design/product docs, and structured database rows. Use notion for documented decisions, processes, specs, and reference material.\n- `linear` — engineering issue tracker: tasks, bugs, projects, and their discussion threads.\n- `zendesk` — indexed customer support tickets, individual replies/internal notes, and Help Center articles with available attachment content. Use zendesk for support reports and guidance, not engineering work items.\n- `markdown` — Markdown documents from a folder this deployment indexes."
+  "sources_prompt": "- `slack` — indexed channel messages plus messages sent directly to Diderot; one-to-one and group DMs between other people are never indexed.\n- `discord` — messages, threads and forum posts from the Discord server channels this deployment indexes.\n- `agent_session` — canonical summaries of redacted coding-agent session transcripts. Use agent_session for technical, engineering, research, review, and operational work, including reasoning and resolutions that may not appear in slack.\n- `notion` — internal Notion pages: docs, runbooks, specs, design/product docs, and structured database rows. Use notion for documented decisions, processes, specs, and reference material.\n- `linear` — engineering issue tracker: tasks, bugs, projects, and their discussion threads.\n- `github` — GitHub pull requests (descriptions, review threads, changed file paths), issues, and discussions from indexed repositories. Use github for why changes were made, design trade-offs in PR reviews, and issue discussions.\n- `zendesk` — indexed customer support tickets, individual replies/internal notes, and Help Center articles with available attachment content. Use zendesk for support reports and guidance, not engineering work items.\n- `markdown` — Markdown documents from a folder this deployment indexes."
 }
