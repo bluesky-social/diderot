@@ -301,11 +301,13 @@ func (r *Retriever) Retrieve(ctx context.Context, req Request) (*Result, error) 
 
 	v := r.vectors.Load()
 	if v == nil {
+		r.metrics.Load().observeRetrieve("error", 0, 0, 0, 0, 0, "", 0, 0, 0)
 		return nil, ErrNotSetUp
 	}
 
 	resolvedChannels, err := r.resolveListChannels(ctx, req.Filters.Channels, req.Filters.AllowedScopes)
 	if err != nil {
+		r.metrics.Load().observeRetrieve("error", 0, 0, 0, 0, 0, "", 0, 0, 0)
 		return nil, err
 	}
 
