@@ -118,3 +118,23 @@ func TestAgenticMessageAllTextsExtractsAllBlockKinds(t *testing.T) {
 	}
 	require.Equal(t, []string{"hello https://a.example.com"}, agenticMessageAllTexts(msg))
 }
+
+func TestExtractURLsFromToolOutputJSONEdgeCases(t *testing.T) {
+	t.Parallel()
+
+	// Escaped quotes, double-backslash before closing quote, escaped slashes,
+	// unicode \u0026, and URL-like object keys (keys skipped, values kept).
+	raw := `{"https://key-only.example.com/skip":"val with \"quote\" and https:\/\/escaped.example.com\/path?a=1\u0026b=2","trail":"ends with slash \\","next":"https://after-slash.example.com/ok"}`
+	got := extractURLsFromToolOutput(raw)
+	require.Equal(t, []string{
+		"https://escaped.example.com/path?a=1&b=2",
+		"https://after-slash.example.com/ok",
+	}, got)
+
+	// Malformed JSON starting with '{' and containing bare URL falls back to urlx.
+	malformed := `{not valid json see https://fallback.example.com/doc }`
+	require.Equal(t, []string{"https://fallback.example.com/doc"}, extractURLsFromToolOutput(malformed))
+
+	// Plain text without http returns nil cheaply.
+	require.Nil(t, extractURLsFromToolOutput(`{"hits":[{"event_id":1,"content":"no links here"}]}`))
+}

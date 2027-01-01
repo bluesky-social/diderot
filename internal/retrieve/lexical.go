@@ -1,11 +1,14 @@
 package retrieve
 
 import (
+	"cmp"
 	"context"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/bluesky-social/diderot/internal/qdrantstore"
 )
@@ -152,14 +155,10 @@ func buildLexicalPlan(question string) lexicalPlan {
 				addIDClause(c)
 			}
 			// Also split constituent parts into proseTerms for ranking context.
-			for _, part := range splitIdentifierParts(tok) {
-				addProse(part)
-			}
+			forEachIdentifierPart(tok, addProse)
 			continue
 		}
-		for _, part := range splitIdentifierParts(tok) {
-			addProse(part)
-		}
+		forEachIdentifierPart(tok, addProse)
 	}
 
 	var plan lexicalPlan
@@ -349,35 +348,100 @@ func phraseClause(phrase string) string {
 	return "(" + strings.Join(lexemes, " <-> ") + ")"
 }
 
-func splitSeparatorParts(s string) []string {
-	return strings.FieldsFunc(s, func(r rune) bool {
-		return !unicode.IsLetter(r) && !unicode.IsDigit(r)
-	})
+func forEachSeparatorPart(s string, fn func(part string)) {
+	n := len(s)
+	i := 0
+	for i < n {
+		// Skip non-alphanumeric separators.
+		for i < n {
+			b := s[i]
+			if b < utf8.RuneSelf {
+				if isASCIIAlnum(b) {
+					break
+				}
+				i++
+				continue
+			}
+			r, size := utf8.DecodeRuneInString(s[i:])
+			if unicode.IsLetter(r) || unicode.IsDigit(r) {
+				break
+			}
+			i += size
+		}
+		if i >= n {
+			break
+		}
+		start := i
+		for i < n {
+			b := s[i]
+			if b < utf8.RuneSelf {
+				if !isASCIIAlnum(b) {
+					break
+				}
+				i++
+				continue
+			}
+			r, size := utf8.DecodeRuneInString(s[i:])
+			if !unicode.IsLetter(r) && !unicode.IsDigit(r) {
+				break
+			}
+			i += size
+		}
+		fn(s[start:i])
+	}
 }
 
-// splitIdentifierParts splits separators and camelCase boundaries ([a-z][A-Z])
-// into constituent words.
-func splitIdentifierParts(s string) []string {
+func isASCIIAlnum(b byte) bool {
+	return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9')
+}
+
+func splitSeparatorParts(s string) []string {
 	var out []string
-	for _, seg := range splitSeparatorParts(s) {
-		start := 0
-		runes := []rune(seg)
-		for i := 1; i < len(runes); i++ {
-			if runes[i-1] >= 'a' && runes[i-1] <= 'z' && runes[i] >= 'A' && runes[i] <= 'Z' {
-				out = append(out, string(runes[start:i]))
-				start = i
-			}
-		}
-		out = append(out, string(runes[start:]))
-	}
+	forEachSeparatorPart(s, func(part string) {
+		out = append(out, part)
+	})
 	return out
 }
 
+// forEachIdentifierPart splits separators and ASCII camelCase boundaries
+// ([a-z][A-Z]) without allocating intermediate slices or rune copies.
+// ASCII byte checks are UTF-8 safe because 0x41..0x7A never occur inside
+// multi-byte UTF-8 sequences.
+func forEachIdentifierPart(s string, fn func(part string)) {
+	forEachSeparatorPart(s, func(seg string) {
+		start := 0
+		for i := 1; i < len(seg); i++ {
+			if seg[i-1] >= 'a' && seg[i-1] <= 'z' && seg[i] >= 'A' && seg[i] <= 'Z' {
+				fn(seg[start:i])
+				start = i
+			}
+		}
+		fn(seg[start:])
+	})
+}
+
 func sanitizeLexeme(s string) string {
+	// Fast path: already lowercase ASCII alphanumeric.
+	cleanASCII := true
+	for i := 0; i < len(s); i++ {
+		b := s[i]
+		if (b < 'a' || b > 'z') && (b < '0' || b > '9') {
+			cleanASCII = false
+			break
+		}
+	}
+	if cleanASCII {
+		return s
+	}
 	var sb strings.Builder
-	for _, r := range strings.ToLower(s) {
-		if unicode.IsLetter(r) || unicode.IsDigit(r) {
-			sb.WriteRune(r)
+	sb.Grow(len(s))
+	for _, r := range s {
+		if r >= 'A' && r <= 'Z' {
+			sb.WriteByte(byte(r + ('a' - 'A')))
+		} else if (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') {
+			sb.WriteByte(byte(r))
+		} else if unicode.IsLetter(r) || unicode.IsDigit(r) {
+			sb.WriteRune(unicode.ToLower(r))
 		}
 	}
 	return sb.String()
@@ -588,7 +652,9 @@ func fuseRRF(
 		score      float32
 	}
 
-	byEvent := make(map[int64]*fused, len(denseHits)+len(lexHits))
+	estCap := max(len(denseHits), len(lexHits))
+	byEvent := make(map[int64]int, estCap)
+	all := make([]fused, 0, estCap)
 
 	// 1. Fold dense hits to best chunk per event_id, assigning 1-based global dense rank.
 	denseRank := 0
@@ -596,44 +662,49 @@ func fuseRRF(
 		if h.EventID == 0 {
 			continue
 		}
-		if f, ok := byEvent[h.EventID]; ok {
-			if f.denseRank > 0 {
-				continue
-			}
+		if _, exists := byEvent[h.EventID]; exists {
+			continue
 		}
 		denseRank++
-		byEvent[h.EventID] = &fused{
+		byEvent[h.EventID] = len(all)
+		all = append(all, fused{
 			eventID:    h.EventID,
 			source:     h.Source,
 			denseRank:  denseRank,
 			denseChunk: h.ChunkID,
-		}
+		})
 	}
 
 	// 2. Fold lexical hits to best chunk per event_id, assigning 1-based global lexical rank.
 	lexRank := 0
-	seenLex := make(map[int64]struct{}, len(lexHits))
 	for _, h := range lexHits {
 		if h.EventID == 0 {
 			continue
 		}
-		if _, dup := seenLex[h.EventID]; dup {
+		idx, ok := byEvent[h.EventID]
+		if ok {
+			if all[idx].lexRank > 0 {
+				continue
+			}
+			lexRank++
+			if all[idx].source == "" {
+				all[idx].source = h.Source
+			}
+			all[idx].lexRank = lexRank
+			all[idx].lexChunk = h.ChunkID
 			continue
 		}
-		seenLex[h.EventID] = struct{}{}
 		lexRank++
-		f, ok := byEvent[h.EventID]
-		if !ok {
-			f = &fused{eventID: h.EventID, source: h.Source}
-			byEvent[h.EventID] = f
-		} else if f.source == "" {
-			f.source = h.Source
-		}
-		f.lexRank = lexRank
-		f.lexChunk = h.ChunkID
+		byEvent[h.EventID] = len(all)
+		all = append(all, fused{
+			eventID:  h.EventID,
+			source:   h.Source,
+			lexRank:  lexRank,
+			lexChunk: h.ChunkID,
+		})
 	}
 
-	if len(byEvent) == 0 {
+	if len(all) == 0 {
 		return nil
 	}
 
@@ -643,8 +714,8 @@ func fuseRRF(
 	}
 	maxPossible := (rrfDenseWeight + wLex) / (rrfK + 1.0)
 
-	all := make([]*fused, 0, len(byEvent))
-	for _, f := range byEvent {
+	for i := range all {
+		f := &all[i]
 		var s float64
 		if f.denseRank > 0 {
 			s += rrfDenseWeight / (rrfK + float64(f.denseRank))
@@ -668,39 +739,52 @@ func fuseRRF(
 		default:
 			f.chunkID = f.denseChunk
 		}
-		all = append(all, f)
 	}
 
-	// Deterministic sort: score DESC, then dense rank, then lex rank, then event_id.
-	sort.Slice(all, func(i, j int) bool {
-		if all[i].score != all[j].score {
-			return all[i].score > all[j].score
-		}
-		if all[i].denseRank != all[j].denseRank {
-			if all[i].denseRank == 0 {
-				return false
+	// Deterministic sort: score DESC, then dense rank, then event_id.
+	slices.SortFunc(all, func(a, b fused) int {
+		if a.score != b.score {
+			if a.score > b.score {
+				return -1
 			}
-			if all[j].denseRank == 0 {
-				return true
-			}
-			return all[i].denseRank < all[j].denseRank
+			return 1
 		}
-		return all[i].eventID < all[j].eventID
+		if a.denseRank != b.denseRank {
+			if a.denseRank == 0 {
+				return 1
+			}
+			if b.denseRank == 0 {
+				return -1
+			}
+			return cmp.Compare(a.denseRank, b.denseRank)
+		}
+		return cmp.Compare(a.eventID, b.eventID)
 	})
 
 	// Apply per-source headroom cap (or single cap when one source).
 	limit := topK + staleHeadroom
-	kept := make(map[string]int)
-	out := make([]qdrantstore.Hit, 0, len(all))
-	for _, f := range all {
-		key := ""
-		if eachSource {
-			key = f.source
+	if !eachSource {
+		n := min(len(all), limit)
+		out := make([]qdrantstore.Hit, n)
+		for i := 0; i < n; i++ {
+			out[i] = qdrantstore.Hit{
+				ChunkID: all[i].chunkID,
+				EventID: all[i].eventID,
+				Score:   all[i].score,
+				Source:  all[i].source,
+			}
 		}
-		if kept[key] >= limit {
+		return out
+	}
+
+	kept := make(map[string]int, 8)
+	out := make([]qdrantstore.Hit, 0, min(len(all), limit*8))
+	for i := range all {
+		f := &all[i]
+		if kept[f.source] >= limit {
 			continue
 		}
-		kept[key]++
+		kept[f.source]++
 		out = append(out, qdrantstore.Hit{
 			ChunkID: f.chunkID,
 			EventID: f.eventID,

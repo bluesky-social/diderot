@@ -2,7 +2,6 @@ package ask
 
 import (
 	"fmt"
-	"regexp"
 	"strings"
 
 	"github.com/cloudwego/eino/schema"
@@ -18,8 +17,6 @@ const (
 	historyCompactThresholdBytes = 4096
 	historyCompactMaxEventIDs    = 15
 )
-
-var compactEventIDRE = regexp.MustCompile(`"event_id"\s*:\s*([1-9][0-9]*)`)
 
 // compactHistoryForReplay projects stored session history for the next model
 // call. Persisted Postgres rows are never modified. The most recent
@@ -38,7 +35,7 @@ func compactHistoryForReplay(history []StoredMessage) []*schema.AgenticMessage {
 	for i, stored := range history {
 		if stored.Message != nil &&
 			stored.Message.Role == schema.AgenticRoleTypeUser &&
-			len(AgenticMessageToolResults(stored.Message)) == 0 {
+			!hasToolResults(stored.Message) {
 			exchangeStarts = append(exchangeStarts, i)
 		}
 	}
@@ -110,7 +107,32 @@ func toolResultTextBytes(tr *schema.FunctionToolResult) int {
 	return total
 }
 
+func hasToolResults(msg *schema.AgenticMessage) bool {
+	for _, b := range msg.ContentBlocks {
+		if b != nil && b.FunctionToolResult != nil {
+			return true
+		}
+	}
+	return false
+}
+
 func joinToolResultText(tr *schema.FunctionToolResult) string {
+	var first string
+	nonEmpty := 0
+	for _, blk := range tr.Content {
+		if blk != nil && blk.Text != nil && blk.Text.Text != "" {
+			if nonEmpty == 0 {
+				first = blk.Text.Text
+			}
+			nonEmpty++
+		}
+	}
+	if nonEmpty == 0 {
+		return ""
+	}
+	if nonEmpty == 1 {
+		return first
+	}
 	var sb strings.Builder
 	for _, blk := range tr.Content {
 		if blk != nil && blk.Text != nil {
@@ -121,14 +143,41 @@ func joinToolResultText(tr *schema.FunctionToolResult) string {
 }
 
 func extractCompactedEventIDs(text string) []string {
-	matches := compactEventIDRE.FindAllStringSubmatch(text, -1)
-	if len(matches) == 0 {
-		return nil
-	}
-	seen := make(map[string]struct{}, min(len(matches), historyCompactMaxEventIDs))
-	out := make([]string, 0, min(len(matches), historyCompactMaxEventIDs))
-	for _, m := range matches {
-		id := m[1]
+	const needle = `"event_id"`
+	var seen map[string]struct{}
+	var out []string
+	pos := 0
+	for pos < len(text) {
+		idx := strings.Index(text[pos:], needle)
+		if idx < 0 {
+			break
+		}
+		i := pos + idx + len(needle)
+		for i < len(text) && isASCIIWhitespace(text[i]) {
+			i++
+		}
+		if i >= len(text) || text[i] != ':' {
+			pos = i
+			continue
+		}
+		i++
+		for i < len(text) && isASCIIWhitespace(text[i]) {
+			i++
+		}
+		if i >= len(text) || text[i] < '1' || text[i] > '9' {
+			pos = i
+			continue
+		}
+		start := i
+		for i < len(text) && text[i] >= '0' && text[i] <= '9' {
+			i++
+		}
+		id := text[start:i]
+		pos = i
+		if seen == nil {
+			seen = make(map[string]struct{}, historyCompactMaxEventIDs)
+			out = make([]string, 0, historyCompactMaxEventIDs)
+		}
 		if _, ok := seen[id]; ok {
 			continue
 		}
@@ -139,6 +188,10 @@ func extractCompactedEventIDs(text string) []string {
 		}
 	}
 	return out
+}
+
+func isASCIIWhitespace(b byte) bool {
+	return b == ' ' || b == '\t' || b == '\n' || b == '\r' || b == '\f'
 }
 
 func formatCompactedToolStub(toolName string, origBytes int, eventIDs []string) string {
