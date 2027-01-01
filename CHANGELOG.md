@@ -1,5 +1,18 @@
 # Changelog
 
+## [1.4.0](https://github.com/bluesky-social/diderot/compare/v1.3.0...v1.4.0) (2027-01-01)
+
+
+### Features
+
+* add GitHub source for pull requests, issues, and discussions ([#72](https://github.com/bluesky-social/diderot/issues/72)) ([8b1aebe](https://github.com/bluesky-social/diderot/commit/8b1aebe75a5712f6a2dcc1e6e599822e9613d5e9))
+* live MCP ask progress, pre-delivery URL verification, Notion exact refs, and history compaction ([#70](https://github.com/bluesky-social/diderot/issues/70)) ([c4f300e](https://github.com/bluesky-social/diderot/commit/c4f300eaf1f7fadcf93707f4d848b9d84b71849f))
+
+
+### Performance Improvements
+
+* **retrieve,ask:** eliminate regex/JSON/GC hot spots found via Microscope profiling ([#73](https://github.com/bluesky-social/diderot/issues/73)) ([834ca1c](https://github.com/bluesky-social/diderot/commit/834ca1c6657286c41746f4905cf37eb1504015e0))
+
 ## [1.3.0](https://github.com/bluesky-social/diderot/compare/v1.2.4...v1.3.0) (2027-01-01)
 
 
