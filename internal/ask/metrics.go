@@ -125,6 +125,22 @@ func (m *Metrics) observeUngroundedURLs(surface AskRunSurface, count int) {
 
 type modelMetricStartKey struct{}
 type toolMetricStartKey struct{}
+type knownMetricToolsKey struct{}
+
+// withKnownMetricTools attaches additional registered tool names (such as the
+// delegated observability child agent's MCP tools) so the inherited root
+// CallbackHandler records their real registered names instead of collapsing
+// them into "unknown", while still bounding cardinality to registered tools.
+func withKnownMetricTools(ctx context.Context, names map[string]struct{}) context.Context {
+	if len(names) == 0 {
+		return ctx
+	}
+	copied := make(map[string]struct{}, len(names))
+	for name := range names {
+		copied[name] = struct{}{}
+	}
+	return context.WithValue(ctx, knownMetricToolsKey{}, copied)
+}
 
 // CallbackHandler returns a per-turn Eino callback handler. knownTools is
 // copied so model-produced unknown names cannot create unbounded Prometheus
@@ -134,9 +150,14 @@ func (m *Metrics) CallbackHandler(surface AskRunSurface, knownTools map[string]T
 	for name := range knownTools {
 		known[name] = struct{}{}
 	}
-	toolLabel := func(name string) string {
+	toolLabel := func(ctx context.Context, name string) string {
 		if _, ok := known[name]; ok {
 			return name
+		}
+		if extra, ok := ctx.Value(knownMetricToolsKey{}).(map[string]struct{}); ok {
+			if _, ok := extra[name]; ok {
+				return name
+			}
 		}
 		return unknownToolMetricLabel
 	}
@@ -189,7 +210,7 @@ func (m *Metrics) CallbackHandler(surface AskRunSurface, knownTools map[string]T
 				}
 				m.observeUsage(surface, usage)
 			case components.ComponentOfTool:
-				label := toolLabel(info.Name)
+				label := toolLabel(ctx, info.Name)
 				outcome := "unknown"
 				if out := componenttool.ConvCallbackOutput(output); out != nil {
 					outcome = "ok"
@@ -215,7 +236,7 @@ func (m *Metrics) CallbackHandler(surface AskRunSurface, knownTools map[string]T
 				m.observeModelRequest(surface, outcome, duration, timed)
 			case components.ComponentOfTool:
 				duration, timed := elapsedSeconds(ctx, toolMetricStartKey{})
-				m.observeToolCall(surface, toolLabel(info.Name), outcome, duration, timed)
+				m.observeToolCall(surface, toolLabel(ctx, info.Name), outcome, duration, timed)
 			}
 			return ctx
 		}).

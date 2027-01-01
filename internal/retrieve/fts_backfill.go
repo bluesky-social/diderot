@@ -11,9 +11,10 @@ import (
 )
 
 const (
-	ftsBackfillBatchSize = 200
-	ftsBackfillIdlePoll  = 30 * time.Second
-	ftsBackfillErrDelay  = 5 * time.Second
+	ftsBackfillBatchSize          = 200
+	ftsBackfillIdlePoll           = 30 * time.Second
+	ftsBackfillErrDelay           = 5 * time.Second
+	ftsBackfillPendingRefreshStep = 10
 )
 
 // RunFTSBackfill populates event_chunks.search_tsv for existing chunks left
@@ -21,17 +22,32 @@ const (
 // event-locked batches (locking events in ascending id order before updating
 // child event_chunks rows so it never deadlocks against live ingest or
 // attachment workers). Returns nil when ctx is cancelled.
-func RunFTSBackfill(ctx context.Context, pool *pgxpool.Pool, logger *slog.Logger) error {
+func RunFTSBackfill(ctx context.Context, pool *pgxpool.Pool, logger *slog.Logger, metrics *Metrics) error {
 	if logger == nil {
 		logger = slog.Default()
 	}
+	refreshPending := func() {
+		if metrics == nil {
+			return
+		}
+		var pending int64
+		if err := pool.QueryRow(ctx, `SELECT count(*) FROM event_chunks WHERE search_tsv IS NULL`).Scan(&pending); err == nil {
+			metrics.setFTSPending(pending)
+		}
+	}
+	refreshPending()
+
 	var total int64
+	batchesSinceRefresh := 0
 	for {
+		start := time.Now()
 		n, err := backfillFTSBatch(ctx, pool, ftsBackfillBatchSize)
+		dur := time.Since(start)
 		if err != nil {
 			if ctx.Err() != nil {
 				return nil
 			}
+			metrics.observeFTSBatch("error", 0, dur)
 			logger.Warn("fts backfill batch failed", "err", err)
 			if !sleepCtx(ctx, ftsBackfillErrDelay) {
 				return nil
@@ -39,12 +55,20 @@ func RunFTSBackfill(ctx context.Context, pool *pgxpool.Pool, logger *slog.Logger
 			continue
 		}
 		if n > 0 {
+			metrics.observeFTSBatch("ok", n, dur)
 			total += n
+			batchesSinceRefresh++
+			if batchesSinceRefresh >= ftsBackfillPendingRefreshStep {
+				refreshPending()
+				batchesSinceRefresh = 0
+			}
 			if total%10000 < n {
 				logger.Info("fts backfill progress", "chunks_populated", total)
 			}
 			continue
 		}
+		metrics.setFTSPending(0)
+		batchesSinceRefresh = 0
 		if total > 0 {
 			logger.Info("fts backfill caught up", "chunks_populated", total)
 			total = 0
@@ -52,6 +76,7 @@ func RunFTSBackfill(ctx context.Context, pool *pgxpool.Pool, logger *slog.Logger
 		if !sleepCtx(ctx, ftsBackfillIdlePoll) {
 			return nil
 		}
+		refreshPending()
 	}
 }
 

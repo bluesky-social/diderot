@@ -110,9 +110,10 @@ func runLeaderTerm(ctx context.Context, w leaderWork, models *inferenceModels) {
 		asked = &t
 	}
 
+	ftsMetrics := retrieve.NewMetrics(prometheus.DefaultRegisterer)
 	addAskTitleWorker(sup, cfg, models, w.pool, logger)
 	sup.AddFunc("fts-backfill", func(ctx context.Context) error {
-		return retrieve.RunFTSBackfill(ctx, w.pool, logger)
+		return retrieve.RunFTSBackfill(ctx, w.pool, logger, ftsMetrics)
 	})
 	addVectorWork(sup, w, models, logger)
 	images := addCaptionWorker(sup, cfg, models, w.pool, w.mirror, w.registries.Sources, logger)

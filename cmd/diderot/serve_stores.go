@@ -222,6 +222,7 @@ func newCorpusReaders(pool *pgxpool.Pool, sink *events.DBSink, sources source.Re
 	}
 	expander := newSourceExpander(sources, source.Deps{Pool: pool, Sink: sink, Logger: logger.With("component", "expand")})
 	retriever := retrieve.NewRetriever(pool, nil, nil, logger.With("component", "retrieve"))
+	retriever.SetMetrics(retrieve.NewMetrics(prometheus.DefaultRegisterer))
 	retriever.SetChannelFinder(sourceChannels{sources: sources, deps: source.Deps{Pool: pool, Sink: sink, Logger: logger.With("component", "channels")}})
 	return corpusReaders{
 		sink:        sink,

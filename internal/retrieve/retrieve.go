@@ -219,6 +219,7 @@ type Retriever struct {
 	// vectors above, because SetChannelFinder can be called again after
 	// construction while List reads this concurrently from live serving.
 	channelFinder atomic.Pointer[ChannelFinder]
+	metrics       atomic.Pointer[Metrics]
 
 	// overfetch is the number of chunks pulled from qdrant before
 	// dedup. 100 matches the design doc. A higher number means
@@ -226,6 +227,12 @@ type Retriever struct {
 	// big threads dominate; lower means smaller qdrant response +
 	// SQL dereference. 100 is comfortably small either way.
 	overfetch uint64
+}
+
+// SetMetrics attaches a Prometheus sink to the Retriever. Safe to call at
+// startup or in tests; a nil pointer disables metrics.
+func (r *Retriever) SetMetrics(m *Metrics) {
+	r.metrics.Store(m)
 }
 
 // NewRetriever wires a Retriever. A nil emb or store leaves search off
@@ -294,11 +301,13 @@ func (r *Retriever) Retrieve(ctx context.Context, req Request) (*Result, error) 
 
 	v := r.vectors.Load()
 	if v == nil {
+		r.metrics.Load().observeRetrieve("error", 0, 0, 0, 0, 0, "", 0, 0, 0)
 		return nil, ErrNotSetUp
 	}
 
 	resolvedChannels, err := r.resolveListChannels(ctx, req.Filters.Channels, req.Filters.AllowedScopes)
 	if err != nil {
+		r.metrics.Load().observeRetrieve("error", 0, 0, 0, 0, 0, "", 0, 0, 0)
 		return nil, err
 	}
 
@@ -416,7 +425,19 @@ func (r *Retriever) Retrieve(ctx context.Context, req Request) (*Result, error) 
 	out.Latency.SearchMS = searchDur.Milliseconds()
 	out.Latency.LexicalMS = lexDur.Milliseconds()
 
+	metrics := r.metrics.Load()
+	lexOutcome := "ok"
+	switch {
+	case plan.primaryTSQuery == "":
+		lexOutcome = "skipped"
+	case errors.Is(lexErr, context.DeadlineExceeded):
+		lexOutcome = "timeout"
+	case lexErr != nil:
+		lexOutcome = "error"
+	}
+
 	if denseErr != nil {
+		metrics.observeRetrieve("error", time.Since(total), embedDur, searchDur, lexDur, 0, lexOutcome, 0, len(lexHits), 0)
 		return nil, denseErr
 	}
 	if lexErr != nil {
@@ -428,17 +449,21 @@ func (r *Retriever) Retrieve(ctx context.Context, req Request) (*Result, error) 
 	// Fuse dense + lexical candidates with Reciprocal Rank Fusion, deduped by event_id.
 	deduped := fuseRRF(rawHits, lexHits, plan.hasIdentifiers, eachSource, topK)
 	if len(deduped) == 0 {
-		out.Latency.TotalMS = time.Since(total).Milliseconds()
+		totalDur := time.Since(total)
+		out.Latency.TotalMS = totalDur.Milliseconds()
+		metrics.observeRetrieve("ok", totalDur, embedDur, searchDur, lexDur, 0, lexOutcome, len(rawHits), len(lexHits), 0)
 		return out, nil
 	}
 
 	// Dereference — one SELECT with JOIN pulling chunk content + event metadata.
 	t = time.Now()
 	hits, err := r.dereference(ctx, deduped, effectiveScopes, resolvedChannels)
+	derefDur := time.Since(t)
 	if err != nil {
+		metrics.observeRetrieve("error", time.Since(total), embedDur, searchDur, lexDur, derefDur, lexOutcome, len(rawHits), len(lexHits), len(deduped))
 		return nil, fmt.Errorf("dereference: %w", err)
 	}
-	out.Latency.DereferenceMS = time.Since(t).Milliseconds()
+	out.Latency.DereferenceMS = derefDur.Milliseconds()
 	// hits are best first; keep each source's best topK of those that are
 	// still there to be read.
 	returned := map[string]int{}
@@ -451,7 +476,9 @@ func (r *Retriever) Retrieve(ctx context.Context, req Request) (*Result, error) 
 		readable = append(readable, h)
 	}
 	out.Hits = readable
-	out.Latency.TotalMS = time.Since(total).Milliseconds()
+	totalDur := time.Since(total)
+	out.Latency.TotalMS = totalDur.Milliseconds()
+	metrics.observeRetrieve("ok", totalDur, embedDur, searchDur, lexDur, derefDur, lexOutcome, len(rawHits), len(lexHits), len(deduped))
 	return out, nil
 }
 
