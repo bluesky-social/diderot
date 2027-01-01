@@ -32,6 +32,7 @@ const (
 	ReferenceEventID        ReferenceKind = "event_id"
 	ReferenceChunkID        ReferenceKind = "chunk_id"
 	ReferenceZendeskURL     ReferenceKind = "zendesk_url"
+	ReferenceNotionPage     ReferenceKind = "notion_page"
 )
 
 // CorpusReference is the parsed, source-neutral handle from user input.
@@ -96,12 +97,15 @@ func ParseReferences(input string, linearTeams map[string]struct{}) []CorpusRefe
 		}
 		return false
 	}
-	add := func(start, end int, ref CorpusReference) {
+	addWithRole := func(start, end int, ref CorpusReference, role ReferenceRole) {
 		if start >= end || occupied(start, end) {
 			return
 		}
-		ref.Role = ReferencePrimary
+		ref.Role = role
 		matches = append(matches, match{start: start, end: end, ref: ref})
+	}
+	add := func(start, end int, ref CorpusReference) {
+		addWithRole(start, end, ref, ReferencePrimary)
 	}
 
 	// Parse complete URLs first. urlx handles markdown/Slack wrappers and
@@ -140,6 +144,13 @@ func ParseReferences(input string, linearTeams map[string]struct{}) []CorpusRefe
 		}
 		if canonical, ok := parseZendeskURL(rawURL); ok {
 			add(start, end, CorpusReference{Kind: ReferenceZendeskURL, Value: canonical, Raw: rawURL})
+			continue
+		}
+		if pageID, ok := parseNotionURL(rawURL); ok {
+			// Notion URLs can point to external workspaces or pages outside
+			// managed roots; resolve them verbatim when readable in the corpus
+			// without blocking Ask from searching or using web_fetch otherwise.
+			addWithRole(start, end, CorpusReference{Kind: ReferenceNotionPage, Value: pageID, Raw: rawURL}, ReferenceSupporting)
 		}
 	}
 
@@ -207,7 +218,64 @@ var (
 	labeledIDRE          = regexp.MustCompile(`(?i)\b(event(?:_id)?|chunk(?:_id)?)\s*[:=#]\s*([0-9]+)\b`)
 	zendeskTicketPathRE  = regexp.MustCompile(`^/agent/tickets/([1-9][0-9]*)/?$`)
 	zendeskArticlePathRE = regexp.MustCompile(`^/hc/([a-zA-Z0-9-]+)/articles/([1-9][0-9]*)(?:-[^/]*)?/?$`)
+	notionHex32RE        = regexp.MustCompile(`(?i)^([0-9a-f]{8})([0-9a-f]{4})([0-9a-f]{4})([0-9a-f]{4})([0-9a-f]{12})$`)
+	notionUUIDRE         = regexp.MustCompile(`(?i)^([0-9a-f]{8})-([0-9a-f]{4})-([0-9a-f]{4})-([0-9a-f]{4})-([0-9a-f]{12})$`)
 )
+
+// parseNotionURL extracts a canonical lowercase hyphenated Notion page UUID
+// from standard notion.so / *.notion.site page URLs (including ?p=<id> database
+// peek links). Non-page URLs (e.g. /login) return ok=false.
+func parseNotionURL(raw string) (string, bool) {
+	u, err := url.Parse(raw)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.User != nil || u.Port() != "" {
+		return "", false
+	}
+	host := strings.ToLower(u.Hostname())
+	isNotion := host == "notion.so" || host == "www.notion.so" ||
+		(strings.HasSuffix(host, ".notion.site") && host != ".notion.site")
+	if !isNotion {
+		return "", false
+	}
+	// Database peek links carry the opened page ID in ?p=<32hex>.
+	if p := strings.TrimSpace(u.Query().Get("p")); p != "" {
+		if id, ok := canonicalNotionPageID(p); ok {
+			return id, true
+		}
+	}
+	path := strings.Trim(u.Path, "/")
+	if path == "" {
+		return "", false
+	}
+	seg := path
+	if idx := strings.LastIndexByte(path, '/'); idx >= 0 {
+		seg = path[idx+1:]
+	}
+	if id, ok := canonicalNotionPageID(seg); ok {
+		return id, true
+	}
+	// Standard slugged form: "My-Page-Title-<32hex>" or "My-Page-Title-<uuid>".
+	if len(seg) > 33 && seg[len(seg)-33] == '-' {
+		if id, ok := canonicalNotionPageID(seg[len(seg)-32:]); ok {
+			return id, true
+		}
+	}
+	if len(seg) > 37 && seg[len(seg)-37] == '-' {
+		if id, ok := canonicalNotionPageID(seg[len(seg)-36:]); ok {
+			return id, true
+		}
+	}
+	return "", false
+}
+
+func canonicalNotionPageID(s string) (string, bool) {
+	if m := notionHex32RE.FindStringSubmatch(s); m != nil {
+		return strings.ToLower(strings.Join(m[1:], "-")), true
+	}
+	if m := notionUUIDRE.FindStringSubmatch(s); m != nil {
+		return strings.ToLower(strings.Join(m[1:], "-")), true
+	}
+	return "", false
+}
 
 // partOfLongerName reports whether input[start:end] is joined to a longer
 // identifier by a hyphen, an underscore or a letter or digit on either side.

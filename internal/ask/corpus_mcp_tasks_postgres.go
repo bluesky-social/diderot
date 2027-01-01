@@ -91,6 +91,18 @@ func (b *postgresCorpusTaskBackend) Get(ctx context.Context, owner, taskID strin
 	return &task, nil
 }
 
+func (b *postgresCorpusTaskBackend) UpdateStatus(ctx context.Context, owner, taskID, message string, at time.Time) error {
+	_, err := b.pool.Exec(ctx, `
+		UPDATE mcp_tasks
+		   SET status_message = NULLIF($4, ''), last_updated_at = $5
+		 WHERE id = $1 AND owner_email = $2 AND status = 'working' AND expires_at > $3`,
+		taskID, owner, at, stripNUL(message), at)
+	if err != nil {
+		return fmt.Errorf("update task status: %w", err)
+	}
+	return nil
+}
+
 func (b *postgresCorpusTaskBackend) Finish(ctx context.Context, owner, taskID, status string, result *mcp.CallToolResult, rpcError *taskRPCError, at time.Time) error {
 	resultJSON, err := marshalNullableJSON(result)
 	if err != nil {

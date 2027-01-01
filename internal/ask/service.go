@@ -633,14 +633,15 @@ func (s *AskService) runTurnLocked(ctx context.Context, req TurnRequest, acc *ci
 		return s.commitReferenceUnavailable(ctx, recorder, req)
 	}
 
-	// Replay the persisted agentic history plus the current user input
-	// through the shared state machine's output-format runner. Eino appends each model
-	// output and each tool result into the run's working history and
-	// feeds the accumulated messages into the next ChatModel call.
-	runInput := make([]*schema.AgenticMessage, 0, len(history)+1)
-	for _, stored := range history {
-		runInput = append(runInput, stored.Message)
-	}
+	// Replay the persisted agentic history (compacting bulky tool outputs from
+	// exchanges older than the last 2 turns without modifying Postgres) plus
+	// the current user input through the shared state machine's output-format
+	// runner. Eino appends each model output and each tool result into the
+	// run's working history and feeds the accumulated messages into the next
+	// ChatModel call.
+	compacted := compactHistoryForReplay(history)
+	runInput := make([]*schema.AgenticMessage, 0, len(compacted)+1)
+	runInput = append(runInput, compacted...)
 	runInput = append(runInput, pendingUser)
 
 	modelOptions := finalResponseModelOptions()
@@ -742,6 +743,15 @@ func (s *AskService) runTurnLocked(ctx context.Context, req TurnRequest, acc *ci
 		if err := s.artifacts.ValidateSelections(ctx, req.SessionID, payload.Artifacts); err != nil {
 			return TurnResult{}, fmt.Errorf("ask service: validate terminal artifacts: %w", err)
 		}
+	}
+	// Verify every URL in the answer against the session's grounded allowlist
+	// before persisting or delivering it, neutralizing hallucinated links.
+	allowedURLs := buildGroundedURLSet(acc, referenceState.Resolved, req.UserInput, req.ThreadContext, history, recorder.ObservedURLs())
+	if cleaned, removed := verifyAndSanitizeAnswerURLs(payload.Answer, allowedURLs); len(removed) > 0 {
+		payload.Answer = cleaned
+		s.metrics.observeUngroundedURLs(req.Surface, len(removed))
+		s.logger.Warn("ask: stripped ungrounded URLs from answer before delivery",
+			"session_id", req.SessionID, "surface", req.Surface, "count", len(removed))
 	}
 	if err := recorder.ReplacePendingAssistantText(payload.Answer); err != nil {
 		return TurnResult{}, fmt.Errorf("ask service: project terminal answer: %w", err)

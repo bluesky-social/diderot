@@ -29,6 +29,7 @@ type Metrics struct {
 	toolCallDuration     *prometheus.HistogramVec
 	forcedSynthesis      *prometheus.CounterVec
 	persistenceFailures  *prometheus.CounterVec
+	ungroundedURLs       *prometheus.CounterVec
 
 	// Child investigations get their own series rather than an agent label on
 	// the shared model/tool series: the dashboards key on the current label
@@ -107,8 +108,19 @@ func NewMetrics(reg prometheus.Registerer) *Metrics {
 			Help:    "Size of the report returned by a delegated observability investigation.",
 			Buckets: prometheus.ExponentialBuckets(256, 2, 10),
 		})),
+		ungroundedURLs: regAskCounterVec(reg, prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "diderot_ask_ungrounded_urls_total",
+			Help: "Count of ungrounded URLs stripped from Ask answers before delivery, by surface.",
+		}, []string{"surface"})),
 	}
 	return m
+}
+
+func (m *Metrics) observeUngroundedURLs(surface AskRunSurface, count int) {
+	if m == nil || m.ungroundedURLs == nil || count <= 0 {
+		return
+	}
+	m.ungroundedURLs.WithLabelValues(string(surface)).Add(float64(count))
 }
 
 type modelMetricStartKey struct{}

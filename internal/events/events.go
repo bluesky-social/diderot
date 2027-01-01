@@ -1568,6 +1568,26 @@ func (s *DBSink) SlackEventContent(ctx context.Context, eventID int64) (source, 
 	return source, url, body, nil
 }
 
+// NotionEventID resolves a canonical hyphenated Notion page UUID to its live
+// events row ID. Deleted pages return ErrEventNotFound.
+func (s *DBSink) NotionEventID(ctx context.Context, pageID string) (int64, error) {
+	var id int64
+	err := s.pool.QueryRow(ctx, `
+		SELECT id
+		  FROM events
+		 WHERE source = 'notion'
+		   AND external_id = $1
+		   AND deleted = false
+	`, strings.ToLower(strings.TrimSpace(pageID))).Scan(&id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return 0, ErrEventNotFound
+	}
+	if err != nil {
+		return 0, fmt.Errorf("events: notion reference lookup: %w", err)
+	}
+	return id, nil
+}
+
 // LinearEventID resolves a Linear issue identifier such as ENG-770 against
 // the identifier-prefixed title written by the Linear connector. The query
 // requires exactly one live event; a duplicate is an operational data error,

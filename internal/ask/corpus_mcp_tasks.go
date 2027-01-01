@@ -87,6 +87,7 @@ type storedCorpusTask struct {
 type corpusTaskBackend interface {
 	Create(ctx context.Context, task *storedCorpusTask) error
 	Get(ctx context.Context, owner, taskID string) (*storedCorpusTask, error)
+	UpdateStatus(ctx context.Context, owner, taskID, message string, at time.Time) error
 	Finish(ctx context.Context, owner, taskID, status string, result *mcp.CallToolResult, rpcError *taskRPCError, at time.Time) error
 	Cancel(ctx context.Context, owner, taskID string, at time.Time) error
 	Delete(ctx context.Context, taskID string) error
@@ -241,7 +242,9 @@ func (s *corpusTaskStore) create(requestCtx context.Context, lease CorpusAskLeas
 }
 
 func (s *corpusTaskStore) run(ctx context.Context, runner CorpusAskRunner, notifier AskInvocationNotifier, task *storedCorpusTask, sessionID uuid.UUID, input askMCPInput) {
-	result, err := runMCPAsk(ctx, runner, notifier, task.owner, scopesFromContext(ctx), sessionID, input)
+	emitter, stopStatus := s.newStatusEmitter(ctx, task.owner, task.descriptor.TaskID)
+	result, err := runMCPAsk(ctx, runner, notifier, task.owner, scopesFromContext(ctx), sessionID, input, emitter)
+	stopStatus()
 	now := s.now().UTC()
 	defer s.removeCancel(task.descriptor.TaskID)
 	if TurnCancelled(ctx) {
@@ -472,6 +475,110 @@ func (b *memoryCorpusTaskBackend) Get(_ context.Context, owner, taskID string) (
 		return nil, errCorpusTaskNotFound
 	}
 	return cloneStoredCorpusTask(task), nil
+}
+
+// newStatusEmitter returns a non-blocking StatusEmitter backed by a single
+// background writer goroutine with latest-wins coalescing. Tool wrappers never
+// wait on Postgres, concurrent bursts collapse cleanly to the newest message,
+// and calling stop waits for the writer to exit before terminal Finish runs.
+func (s *corpusTaskStore) newStatusEmitter(ctx context.Context, owner, taskID string) (StatusEmitter, func()) {
+	ch := make(chan string, 1)
+	done := make(chan struct{})
+	var (
+		mu      sync.Mutex
+		closed  bool
+		lastMsg string
+	)
+
+	go func() {
+		defer close(done)
+		defer worker.Recover(slog.Default(), "mcp-task-status-writer")
+		for msg := range ch {
+			if ctx.Err() != nil {
+				return
+			}
+			updateCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+			_ = s.backend.UpdateStatus(updateCtx, owner, taskID, msg, s.now().UTC())
+			cancel()
+		}
+	}()
+
+	emitter := func(update StatusUpdate) {
+		msg := formatTaskStatusMessage(update)
+		if msg == "" {
+			return
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		if closed || msg == lastMsg {
+			return
+		}
+		lastMsg = msg
+		// Latest-wins non-blocking enqueue: drop any unread older status so
+		// tool execution is never delayed by Postgres latency.
+		select {
+		case ch <- msg:
+		default:
+			select {
+			case <-ch:
+			default:
+			}
+			select {
+			case ch <- msg:
+			default:
+			}
+		}
+	}
+
+	stop := func() {
+		mu.Lock()
+		if !closed {
+			closed = true
+			close(ch)
+		}
+		mu.Unlock()
+		<-done
+	}
+	return emitter, stop
+}
+
+func formatTaskStatusMessage(u StatusUpdate) string {
+	verb := strings.TrimSpace(u.Verb)
+	detail := strings.TrimSpace(u.Summary)
+	if verb == "" && detail == "" {
+		return ""
+	}
+	var sb strings.Builder
+	if verb != "" {
+		sb.WriteString(verb)
+	}
+	if detail != "" {
+		if sb.Len() > 0 {
+			sb.WriteString(": ")
+		}
+		sb.WriteString(detail)
+	}
+	switch u.State {
+	case StatusComplete:
+		if out := strings.TrimSpace(u.Output); out != "" {
+			sb.WriteString(" (")
+			sb.WriteString(out)
+			sb.WriteByte(')')
+		}
+	case StatusError:
+		sb.WriteString(" (failed)")
+	}
+	return stripNUL(sb.String())
+}
+
+func (b *memoryCorpusTaskBackend) UpdateStatus(_ context.Context, owner, taskID, message string, at time.Time) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if task, ok := b.tasks[taskID]; ok && task.owner == owner && task.descriptor.Status == "working" && at.Before(task.expiresAt) {
+		task.descriptor.StatusMessage = message
+		task.descriptor.LastUpdatedAt = at.Format(time.RFC3339Nano)
+	}
+	return nil
 }
 
 func (b *memoryCorpusTaskBackend) Finish(_ context.Context, owner, taskID, status string, result *mcp.CallToolResult, rpcError *taskRPCError, at time.Time) error {

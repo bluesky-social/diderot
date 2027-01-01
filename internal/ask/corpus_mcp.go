@@ -101,9 +101,9 @@ type CorpusAskRunnerProvider func() CorpusAskLease
 // before generation instead, so this sentence must not reach Ask's prompt.
 const mcpRetrieveToolDescription = retrieveToolDescription + `
 
-An exact handle in the question is read directly, as well as searched for: a Slack message link, a Linear issue URL, an
-issue key such as ENG-123 for a Linear team the corpus indexes, a session UUID, 'event_id: N', 'chunk_id: N', or a
-Zendesk ticket or article URL. Each comes back under 'references', ahead of the hits, with the handle as written, its
+An exact handle in the question is read directly, as well as searched for: a Slack message link, a Notion page URL, a
+Linear issue URL, an issue key such as ENG-123 for a Linear team the corpus indexes, a session UUID, 'event_id: N',
+'chunk_id: N', or a Zendesk ticket or article URL. Each comes back under 'references', ahead of the hits, with the handle as written, its
 kind, event_id, source, url when it has one, content, and truncated when the content was cut to fit. If any handle
 cannot be read for this caller, the whole call fails with "` + ReferenceUnavailableText + `" and returns no hits; ask
 again without that handle to search by topic.`
@@ -506,7 +506,7 @@ func askSessionForMCP(ctx context.Context, runner CorpusAskRunner, owner, sessio
 
 // runMCPAsk runs one ask turn in sessionID, which the caller owns, or in a
 // new session when it is uuid.Nil.
-func runMCPAsk(ctx context.Context, runner CorpusAskRunner, notifier AskInvocationNotifier, owner string, scopes []string, sessionID uuid.UUID, input askMCPInput) (*mcp.CallToolResult, error) {
+func runMCPAsk(ctx context.Context, runner CorpusAskRunner, notifier AskInvocationNotifier, owner string, scopes []string, sessionID uuid.UUID, input askMCPInput, emitter StatusEmitter) (*mcp.CallToolResult, error) {
 	input.Question = strings.TrimSpace(input.Question)
 	if input.Question == "" {
 		return toolError(errors.New("question is required")), nil
@@ -522,6 +522,7 @@ func runMCPAsk(ctx context.Context, runner CorpusAskRunner, notifier AskInvocati
 	turn, err := runner.ExecuteTurn(ctx, TurnRequest{
 		SessionID: sessionID, UserInput: input.Question, Surface: AskRunSurfaceHTTP,
 		Asker: &AskerInfo{DisplayName: owner, Email: owner}, AllowedScopes: scopes,
+		StatusEmitter: emitter,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("ask: %w", err)

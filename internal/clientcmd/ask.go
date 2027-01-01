@@ -51,7 +51,13 @@ them into a directory. Ctrl-C cancels the question on the server.`,
 			out.progressf("Asking %s; an answer can take a few minutes...\n", hostOf(cfg.URL))
 		}
 		m := out.mcp(path, cfg)
-		answer, err := m.Ask(ctx, question, strings.TrimSpace(session))
+		var onProgress func(string)
+		if !out.json {
+			onProgress = func(msg string) {
+				out.progressf("  %s\n", msg)
+			}
+		}
+		answer, err := m.AskWithProgress(ctx, question, strings.TrimSpace(session), onProgress)
 		var signIn *client.SignInError
 		var toolErr *client.ToolError
 		switch {

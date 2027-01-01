@@ -231,3 +231,23 @@ func TestParseReferencesIgnoresHyphenJoinedLinearKeys(t *testing.T) {
 	require.Equal(t, ReferenceLinearIssue, refs[0].Kind)
 	require.Equal(t, "ENG-456", refs[0].Value)
 }
+
+func TestParseReferencesNotionURLs(t *testing.T) {
+	t.Parallel()
+	input := `Compare:
+- https://www.notion.so/myworkspace/Architecture-Spec-0123456789abcdef0123456789abcdef?pvs=4#section
+- https://acme.notion.site/fedcba9876543210fedcba9876543210
+- https://www.notion.so/myworkspace/11111111111111111111111111111111?v=22222222222222222222222222222222&p=abcdef0123456789abcdef0123456789
+- https://www.notion.so/login`
+	refs := ParseReferences(input, nil)
+	require.Len(t, refs, 3)
+	require.Equal(t, ReferenceNotionPage, refs[0].Kind)
+	require.Equal(t, ReferenceSupporting, refs[0].Role)
+	require.Equal(t, "01234567-89ab-cdef-0123-456789abcdef", refs[0].Value)
+	require.Equal(t, ReferenceNotionPage, refs[1].Kind)
+	require.Equal(t, ReferenceSupporting, refs[1].Role)
+	require.Equal(t, "fedcba98-7654-3210-fedc-ba9876543210", refs[1].Value)
+	require.Equal(t, ReferenceNotionPage, refs[2].Kind)
+	require.Equal(t, ReferenceSupporting, refs[2].Role)
+	require.Equal(t, "abcdef01-2345-6789-abcd-ef0123456789", refs[2].Value)
+}
