@@ -21,9 +21,13 @@ import (
 // events.source value.
 const ConnectorName = "github"
 
-// GitHub connector fields. The token secret variable is DIDEROT_GITHUB_TOKEN.
+// GitHub connector fields. The secret variables are DIDEROT_GITHUB_TOKEN (PAT)
+// and DIDEROT_GITHUB_PRIVATE_KEY (GitHub App RSA private key PEM).
 const (
 	FieldToken              = "token"
+	FieldAppID              = "app_id"
+	FieldInstallationID     = "installation_id"
+	FieldPrivateKey         = "private_key"
 	FieldRepos              = "repos"
 	FieldIncludeDiscussions = "include_discussions"
 	FieldExcludeBots        = "exclude_bots"
@@ -41,9 +45,12 @@ const (
 	maxLookbackDays    = 3650
 )
 
-var repoNameRE = regexp.MustCompile(`^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$`)
+var (
+	repoNameRE  = regexp.MustCompile(`^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$`)
+	numericIDRE = regexp.MustCompile(`^[1-9][0-9]*$`)
+)
 
-var errNoToken = errors.New("github: no personal access token or installation token configured")
+var errNoToken = errors.New("github: no personal access token or GitHub App credentials configured")
 
 // Connector is the GitHub source: its admin page fields, validation, and
 // pre-flight Test; in source.go, its source Info, leader sync loop, Backfiller,
@@ -66,7 +73,25 @@ func (Connector) Fields() []settings.Field {
 			Key:   FieldToken,
 			Label: "Access token",
 			Kind:  settings.KindSecret,
-			Help:  "A fine-grained GitHub personal access token or GitHub App installation token with read access to Pull requests, Issues, and (optionally) Discussions for the repositories below.",
+			Help:  "A fine-grained GitHub personal access token with read access to Pull requests, Issues, and (optionally) Discussions. Leave blank when authenticating with a GitHub App below.",
+		},
+		{
+			Key:   FieldAppID,
+			Label: "GitHub App ID",
+			Kind:  settings.KindText,
+			Help:  "Numeric App ID of a GitHub App installed on the organization. Recommended over a personal access token: not tied to an individual account and gets higher rate limits.",
+		},
+		{
+			Key:   FieldInstallationID,
+			Label: "GitHub App Installation ID",
+			Kind:  settings.KindText,
+			Help:  "Numeric Installation ID from the organization's Installed GitHub Apps page (required with GitHub App ID and Private key).",
+		},
+		{
+			Key:   FieldPrivateKey,
+			Label: "GitHub App private key",
+			Kind:  settings.KindSecret,
+			Help:  "PEM-encoded RSA private key for the GitHub App (PKCS#1 or PKCS#8), or set DIDEROT_GITHUB_PRIVATE_KEY.",
 		},
 		{
 			Key:      FieldRepos,
@@ -169,10 +194,32 @@ func (Connector) Validate(values settings.Values) error {
 		}
 	}
 
+	appID := strings.TrimSpace(stringValue(values[FieldAppID]))
+	instID := strings.TrimSpace(stringValue(values[FieldInstallationID]))
+	if appID != "" || instID != "" {
+		if appID == "" {
+			errs[FieldAppID] = "required when GitHub App Installation ID is set"
+		} else if !numericIDRE.MatchString(appID) {
+			errs[FieldAppID] = "must be a positive numeric GitHub App ID"
+		}
+		if instID == "" {
+			errs[FieldInstallationID] = "required when GitHub App ID is set"
+		} else if !numericIDRE.MatchString(instID) {
+			errs[FieldInstallationID] = "must be a positive numeric Installation ID"
+		}
+	}
+	values[FieldAppID] = appID
+	values[FieldInstallationID] = instID
+
 	if len(errs) > 0 {
 		return errs
 	}
 	return nil
+}
+
+func stringValue(v any) string {
+	s, _ := v.(string)
+	return s
 }
 
 func intValue(v any) (int, bool) {
@@ -189,14 +236,35 @@ func intValue(v any) (int, bool) {
 }
 
 // NewClient constructs a GitHub GraphQL/REST client from resolved settings.
+// When GitHub App settings (app_id, installation_id, private_key) are present,
+// it authenticates by minting and caching 1-hour installation access tokens;
+// otherwise it uses the static personal access token.
 func (c Connector) NewClient(r settings.Resolved) (*Client, error) {
-	token := strings.TrimSpace(r.Secret(FieldToken))
-	if token == "" {
-		return nil, errNoToken
-	}
 	baseURL := strings.TrimSpace(c.BaseURL)
 	if baseURL == "" {
 		baseURL = defaultAPIBaseURL
+	}
+
+	appID := strings.TrimSpace(r.String(FieldAppID))
+	instID := strings.TrimSpace(r.String(FieldInstallationID))
+	privateKey := strings.TrimSpace(r.Secret(FieldPrivateKey))
+	token := strings.TrimSpace(r.Secret(FieldToken))
+
+	if appID != "" || instID != "" || privateKey != "" {
+		if appID == "" || instID == "" || privateKey == "" {
+			return nil, errors.New("github: GitHub App authentication requires app_id, installation_id, and private_key (DIDEROT_GITHUB_PRIVATE_KEY)")
+		}
+		if !numericIDRE.MatchString(appID) || !numericIDRE.MatchString(instID) {
+			return nil, errors.New("github: app_id and installation_id must be positive integers")
+		}
+		return NewClientWithApp(ClientConfig{
+			BaseURL: baseURL,
+			HTTP:    c.HTTP,
+		}, appID, instID, privateKey)
+	}
+
+	if token == "" {
+		return nil, errNoToken
 	}
 	return NewClient(ClientConfig{
 		BaseURL: baseURL,
@@ -205,8 +273,9 @@ func (c Connector) NewClient(r settings.Resolved) (*Client, error) {
 	}), nil
 }
 
-// Test verifies the access token and confirms every configured repository is
-// reachable and readable without writing any state.
+// Test verifies authentication (PAT or GitHub App installation token minting)
+// and confirms every configured repository is reachable and readable without
+// writing any state.
 func (c Connector) Test(ctx context.Context, r settings.Resolved) settings.TestReport {
 	var report settings.TestReport
 	add := func(check settings.Check) { report.Checks = append(report.Checks, check) }
@@ -215,8 +284,8 @@ func (c Connector) Test(ctx context.Context, r settings.Resolved) settings.TestR
 	if err != nil {
 		add(settings.Check{
 			Name:   "Authentication",
-			Detail: "No GitHub access token is set.",
-			Remedy: "Paste a GitHub access token or set DIDEROT_GITHUB_TOKEN.",
+			Detail: err.Error(),
+			Remedy: "Set DIDEROT_GITHUB_TOKEN (access token) or configure GitHub App ID, Installation ID, and DIDEROT_GITHUB_PRIVATE_KEY.",
 		})
 		return report
 	}
@@ -226,14 +295,14 @@ func (c Connector) Test(ctx context.Context, r settings.Resolved) settings.TestR
 		add(settings.Check{
 			Name:   "Authentication",
 			Detail: describeAPIError(err),
-			Remedy: "Check that the token is valid and has not expired.",
+			Remedy: "Check that the token or GitHub App credentials (App ID, Installation ID, private key) are valid.",
 		})
 		return report
 	}
 	add(settings.Check{
 		Name:   "Authentication",
 		Passed: true,
-		Detail: fmt.Sprintf("Authenticated (GraphQL/REST rate limit %d/%d remaining).", remaining, limit),
+		Detail: fmt.Sprintf("Authenticated via %s (GraphQL/REST rate limit %d/%d remaining).", cli.AuthMode(), remaining, limit),
 	})
 
 	repos := r.List(FieldRepos)

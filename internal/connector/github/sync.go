@@ -179,27 +179,31 @@ func syncPass(ctx context.Context, deps source.Deps, cli *Client, cfg syncConfig
 		// 1. Pull Requests
 		prSince := streamCutoff(rs.PRWatermark, rs.BackfillCutoff, defaultCutoff)
 		prMax, prWritten, prNextCursor, prErr := syncPRs(ctx, deps, cli, slug, owner, name, info.IsPrivate, prSince, rs.PRResume.Cursor, cfg.Filter)
+		rs.PRsIndexed += prWritten
 		if prErr != nil {
 			if rs.PRResume.Cursor != "" && isInvalidCursorErr(prErr) {
 				rs.PRResume = streamResume{}
+			} else if prNextCursor != "" {
+				applyStreamProgress(&rs.PRWatermark, &rs.PRResume, prMax, prNextCursor)
 			}
 			repoErrs = append(repoErrs, fmt.Errorf("prs: %w", prErr))
 		} else {
 			applyStreamProgress(&rs.PRWatermark, &rs.PRResume, prMax, prNextCursor)
-			rs.PRsIndexed += prWritten
 		}
 
 		// 2. Issues
 		issSince := streamCutoff(rs.IssueWatermark, rs.BackfillCutoff, defaultCutoff)
 		issMax, issWritten, issNextCursor, issErr := syncIssues(ctx, deps, cli, slug, owner, name, info.IsPrivate, issSince, rs.IssueResume.Cursor, cfg.Filter)
+		rs.IssuesIndexed += issWritten
 		if issErr != nil {
 			if rs.IssueResume.Cursor != "" && isInvalidCursorErr(issErr) {
 				rs.IssueResume = streamResume{}
+			} else if issNextCursor != "" {
+				applyStreamProgress(&rs.IssueWatermark, &rs.IssueResume, issMax, issNextCursor)
 			}
 			repoErrs = append(repoErrs, fmt.Errorf("issues: %w", issErr))
 		} else {
 			applyStreamProgress(&rs.IssueWatermark, &rs.IssueResume, issMax, issNextCursor)
-			rs.IssuesIndexed += issWritten
 		}
 
 		// 3. Discussions (only when enabled in settings AND enabled on the repo)
@@ -207,14 +211,16 @@ func syncPass(ctx context.Context, deps source.Deps, cli *Client, cfg syncConfig
 		if discussionsActive {
 			discSince := streamCutoff(rs.DiscussionWatermark, rs.BackfillCutoff, defaultCutoff)
 			discMax, discWritten, discNextCursor, discErr := syncDiscussions(ctx, deps, cli, slug, owner, name, info.IsPrivate, discSince, rs.DiscussionResume.Cursor, cfg.Filter)
+			rs.DiscussionsIndexed += discWritten
 			if discErr != nil {
 				if rs.DiscussionResume.Cursor != "" && isInvalidCursorErr(discErr) {
 					rs.DiscussionResume = streamResume{}
+				} else if discNextCursor != "" {
+					applyStreamProgress(&rs.DiscussionWatermark, &rs.DiscussionResume, discMax, discNextCursor)
 				}
 				repoErrs = append(repoErrs, fmt.Errorf("discussions: %w", discErr))
 			} else {
 				applyStreamProgress(&rs.DiscussionWatermark, &rs.DiscussionResume, discMax, discNextCursor)
-				rs.DiscussionsIndexed += discWritten
 			}
 		} else {
 			rs.DiscussionResume = streamResume{}
@@ -286,19 +292,22 @@ func syncPRs(
 	filter filterOptions,
 ) (maxUpdated time.Time, written int64, resumeCursor string, err error) {
 	cursor := startCursor
+	lastGoodCursor := startCursor
+	var completedMax time.Time
 	for page := 0; page < maxPagesPerStream; page++ {
 		prs, nextCursor, hasNext, fetchErr := cli.FetchPullRequests(ctx, owner, name, cursor)
 		if fetchErr != nil {
-			return time.Time{}, written, "", fetchErr
+			return completedMax, written, lastGoodCursor, fetchErr
 		}
+		pageMax := completedMax
 		stop := false
 		for _, pr := range prs {
 			if pr.UpdatedAt.Before(since) {
 				stop = true
 				break
 			}
-			if pr.UpdatedAt.After(maxUpdated) {
-				maxUpdated = pr.UpdatedAt
+			if pr.UpdatedAt.After(pageMax) {
+				pageMax = pr.UpdatedAt
 			}
 			ev, ok := RenderPullRequest(slug, isPrivate, pr, filter)
 			if !ok {
@@ -306,18 +315,20 @@ func syncPRs(
 			}
 			res, upErr := deps.Sink.Upsert(ctx, ev)
 			if upErr != nil {
-				return time.Time{}, written, "", upErr
+				return completedMax, written, lastGoodCursor, upErr
 			}
 			if !res.NoChange {
 				written++
 			}
 		}
+		completedMax = pageMax
 		if stop || !hasNext || nextCursor == "" {
-			return maxUpdated, written, "", nil
+			return completedMax, written, "", nil
 		}
 		cursor = nextCursor
+		lastGoodCursor = nextCursor
 	}
-	return maxUpdated, written, cursor, nil
+	return completedMax, written, cursor, nil
 }
 
 func syncIssues(
@@ -331,19 +342,22 @@ func syncIssues(
 	filter filterOptions,
 ) (maxUpdated time.Time, written int64, resumeCursor string, err error) {
 	cursor := startCursor
+	lastGoodCursor := startCursor
+	var completedMax time.Time
 	for page := 0; page < maxPagesPerStream; page++ {
 		issues, nextCursor, hasNext, fetchErr := cli.FetchIssues(ctx, owner, name, cursor)
 		if fetchErr != nil {
-			return time.Time{}, written, "", fetchErr
+			return completedMax, written, lastGoodCursor, fetchErr
 		}
+		pageMax := completedMax
 		stop := false
 		for _, iss := range issues {
 			if iss.UpdatedAt.Before(since) {
 				stop = true
 				break
 			}
-			if iss.UpdatedAt.After(maxUpdated) {
-				maxUpdated = iss.UpdatedAt
+			if iss.UpdatedAt.After(pageMax) {
+				pageMax = iss.UpdatedAt
 			}
 			ev, ok := RenderIssue(slug, isPrivate, iss, filter)
 			if !ok {
@@ -351,18 +365,20 @@ func syncIssues(
 			}
 			res, upErr := deps.Sink.Upsert(ctx, ev)
 			if upErr != nil {
-				return time.Time{}, written, "", upErr
+				return completedMax, written, lastGoodCursor, upErr
 			}
 			if !res.NoChange {
 				written++
 			}
 		}
+		completedMax = pageMax
 		if stop || !hasNext || nextCursor == "" {
-			return maxUpdated, written, "", nil
+			return completedMax, written, "", nil
 		}
 		cursor = nextCursor
+		lastGoodCursor = nextCursor
 	}
-	return maxUpdated, written, cursor, nil
+	return completedMax, written, cursor, nil
 }
 
 func syncDiscussions(
@@ -376,19 +392,22 @@ func syncDiscussions(
 	filter filterOptions,
 ) (maxUpdated time.Time, written int64, resumeCursor string, err error) {
 	cursor := startCursor
+	lastGoodCursor := startCursor
+	var completedMax time.Time
 	for page := 0; page < maxPagesPerStream; page++ {
 		discs, nextCursor, hasNext, fetchErr := cli.FetchDiscussions(ctx, owner, name, cursor)
 		if fetchErr != nil {
-			return time.Time{}, written, "", fetchErr
+			return completedMax, written, lastGoodCursor, fetchErr
 		}
+		pageMax := completedMax
 		stop := false
 		for _, d := range discs {
 			if d.UpdatedAt.Before(since) {
 				stop = true
 				break
 			}
-			if d.UpdatedAt.After(maxUpdated) {
-				maxUpdated = d.UpdatedAt
+			if d.UpdatedAt.After(pageMax) {
+				pageMax = d.UpdatedAt
 			}
 			ev, ok := RenderDiscussion(slug, isPrivate, d, filter)
 			if !ok {
@@ -396,16 +415,18 @@ func syncDiscussions(
 			}
 			res, upErr := deps.Sink.Upsert(ctx, ev)
 			if upErr != nil {
-				return time.Time{}, written, "", upErr
+				return completedMax, written, lastGoodCursor, upErr
 			}
 			if !res.NoChange {
 				written++
 			}
 		}
+		completedMax = pageMax
 		if stop || !hasNext || nextCursor == "" {
-			return maxUpdated, written, "", nil
+			return completedMax, written, "", nil
 		}
 		cursor = nextCursor
+		lastGoodCursor = nextCursor
 	}
-	return maxUpdated, written, cursor, nil
+	return completedMax, written, cursor, nil
 }
