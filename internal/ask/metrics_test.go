@@ -182,3 +182,33 @@ func TestNilMetricsCallbackIsSafe(t *testing.T) {
 		handler.OnError(ctx, info, errors.New("boom"))
 	})
 }
+
+func TestCallbackHandlerRecognizesChildKnownToolsAndBoundsUnknowns(t *testing.T) {
+	reg := prometheus.NewRegistry()
+	metrics := NewMetrics(reg)
+	handler := metrics.CallbackHandler(AskRunSurfaceHTTP, map[string]ToolPresentation{
+		"retrieve": {},
+	})
+
+	childCtx := withKnownMetricTools(context.Background(), map[string]struct{}{
+		"grafana__query_prometheus": {},
+	})
+
+	// Registered child MCP tool gets its real name instead of "unknown".
+	promInfo := &callbacks.RunInfo{Component: components.ComponentOfTool, Name: "grafana__query_prometheus"}
+	c1 := handler.OnStart(childCtx, promInfo, nil)
+	handler.OnEnd(c1, promInfo, &componenttool.CallbackOutput{Response: `{"status":"success"}`})
+
+	// Hallucinated tool inside the child still collapses to "unknown".
+	fakeInfo := &callbacks.RunInfo{Component: components.ComponentOfTool, Name: "hallucinated_tool_42"}
+	c2 := handler.OnStart(childCtx, fakeInfo, nil)
+	handler.OnEnd(c2, fakeInfo, &componenttool.CallbackOutput{Response: `{"error":"unknown tool"}`})
+
+	// Registered child tool called on root context (without child context) still collapses to "unknown".
+	c3 := handler.OnStart(context.Background(), promInfo, nil)
+	handler.OnError(c3, promInfo, errors.New("not allowed on root"))
+
+	require.Equal(t, float64(1), testutil.ToFloat64(metrics.toolCalls.WithLabelValues("http", "grafana__query_prometheus", "ok")))
+	require.Equal(t, float64(2), testutil.ToFloat64(metrics.toolCalls.WithLabelValues("http", "unknown", "error")))
+	require.Equal(t, float64(0), testutil.ToFloat64(metrics.toolCalls.WithLabelValues("http", "unknown", "ok")))
+}

@@ -341,9 +341,10 @@ func newInvestigateChildRunner(ctx context.Context, cfg investigateChildConfig) 
 // tool budget, and the user-visible status sink. Everything else the child needs
 // — artifact session, allowed scopes, citations, logger, cancellation — is
 // context-carried on purpose and rides through unchanged.
-func investigateChildContext(ctx context.Context, child *investigateChildState) context.Context {
+func investigateChildContext(ctx context.Context, child *investigateChildState, childToolNames map[string]struct{}) context.Context {
 	ctx = withInvestigateChildState(ctx, child)
 	ctx = withTelemetryWorkload(ctx, TelemetryWorkloadObservabilityChild)
+	ctx = withKnownMetricTools(ctx, childToolNames)
 	ctx = withAgenticRunRecorder(ctx, nil)
 	ctx = withAgenticToolBudget(ctx, nil)
 	ctx = withoutToolStatus(ctx)

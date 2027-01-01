@@ -147,6 +147,7 @@ type InvestigateToolOptions struct {
 type investigateTool struct {
 	model            model.AgenticModel
 	tools            []tool.BaseTool
+	toolNames        map[string]struct{}
 	artifacts        *ArtifactStore
 	metrics          *Metrics
 	logger           *slog.Logger
@@ -202,6 +203,7 @@ func NewEinoInvestigateTool(opts InvestigateToolOptions) (RegisteredTool, error)
 		return RegisteredTool{}, fmt.Errorf("%s: at least one research tool is required", InvestigateToolName)
 	}
 	tools := make([]tool.BaseTool, 0, len(research))
+	toolNames := make(map[string]struct{}, len(research))
 	for i, reg := range research {
 		if reg.Tool == nil {
 			return RegisteredTool{}, fmt.Errorf("%s: research tool %d is nil", InvestigateToolName, i+1)
@@ -220,6 +222,7 @@ func NewEinoInvestigateTool(opts InvestigateToolOptions) (RegisteredTool, error)
 			return RegisteredTool{}, fmt.Errorf("%s: %q must not be a child research tool", InvestigateToolName, info.Name)
 		}
 		tools = append(tools, reg.Tool)
+		toolNames[info.Name] = struct{}{}
 	}
 
 	logger := opts.Logger
@@ -233,6 +236,7 @@ func NewEinoInvestigateTool(opts InvestigateToolOptions) (RegisteredTool, error)
 	t := &investigateTool{
 		model:            opts.Model,
 		tools:            tools,
+		toolNames:        toolNames,
 		artifacts:        opts.Artifacts,
 		metrics:          opts.Metrics,
 		logger:           logger,
@@ -309,7 +313,7 @@ func (t *investigateTool) invoke(ctx context.Context, in investigateInput) (stri
 
 	child := newInvestigateChildState(soft, t.now)
 	runErr := runInvestigateChild(
-		investigateChildContext(childCtx, child),
+		investigateChildContext(childCtx, child, t.toolNames),
 		runner,
 		[]*schema.AgenticMessage{NewAgenticUserText(delegatedInvestigationInput(request, in.TimeWindowUTC))},
 	)
