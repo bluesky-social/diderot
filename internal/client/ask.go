@@ -55,6 +55,12 @@ type taskPayload struct {
 // Ask asks question, continuing sessionID when it is set, and waits for the
 // answer. When ctx ends first, the task is cancelled on the server.
 func (c *MCP) Ask(ctx context.Context, question, sessionID string) (*Answer, error) {
+	return c.AskWithProgress(ctx, question, sessionID, nil)
+}
+
+// AskWithProgress behaves like Ask and invokes onProgress whenever the server
+// reports a new non-empty task statusMessage while the ask task is working.
+func (c *MCP) AskWithProgress(ctx context.Context, question, sessionID string, onProgress func(string)) (*Answer, error) {
 	args := map[string]any{"question": question}
 	if sessionID != "" {
 		args["session_id"] = sessionID
@@ -75,7 +81,17 @@ func (c *MCP) Ask(ctx context.Context, question, sessionID string) (*Answer, err
 		}
 		return answerFrom(&result)
 	}
+	lastStatus := ""
+	reportStatus := func(msg string) {
+		msg = strings.TrimSpace(msg)
+		if onProgress == nil || msg == "" || msg == lastStatus {
+			return
+		}
+		lastStatus = msg
+		onProgress(msg)
+	}
 	for task.Status == "working" {
+		reportStatus(task.StatusMessage)
 		wait := time.Second
 		if task.PollIntervalMS != nil && *task.PollIntervalMS > 0 {
 			wait = time.Duration(*task.PollIntervalMS) * time.Millisecond
@@ -96,6 +112,9 @@ func (c *MCP) Ask(ctx context.Context, question, sessionID string) (*Answer, err
 			return nil, err
 		}
 		task.TaskID = id
+		if task.Status == "working" {
+			reportStatus(task.StatusMessage)
+		}
 	}
 	switch task.Status {
 	case "completed":

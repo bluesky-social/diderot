@@ -133,3 +133,47 @@ func TestAskRefusedBeforeATask(t *testing.T) {
 	require.ErrorAs(t, err, &toolErr)
 	assert.Equal(t, "Ask is not open yet.", toolErr.Message)
 }
+
+func TestAskWithProgressReportsDistinctWorkingMessages(t *testing.T) {
+	polls := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			ID     any    `json:"id"`
+			Method string `json:"method"`
+		}
+		require.NoError(t, json.NewDecoder(r.Body).Decode(&req))
+		switch req.Method {
+		case "tools/call":
+			writeJSON(w, map[string]any{"jsonrpc": "2.0", "id": req.ID, "result": map[string]any{
+				"taskId": "task-1", "status": "working", "pollIntervalMs": 10,
+			}})
+		case "tasks/get":
+			polls++
+			switch polls {
+			case 1, 2:
+				writeJSON(w, map[string]any{"jsonrpc": "2.0", "id": req.ID, "result": map[string]any{
+					"taskId": "task-1", "status": "working", "statusMessage": "searching: qdrant shards", "pollIntervalMs": 10,
+				}})
+			case 3:
+				writeJSON(w, map[string]any{"jsonrpc": "2.0", "id": req.ID, "result": map[string]any{
+					"taskId": "task-1", "status": "working", "statusMessage": "reading: ENG-412", "pollIntervalMs": 10,
+				}})
+			default:
+				writeJSON(w, map[string]any{"jsonrpc": "2.0", "id": req.ID, "result": map[string]any{
+					"taskId": "task-1", "status": "completed",
+					"result": map[string]any{"structuredContent": map[string]any{"session_id": testSession, "reply": "Done."}},
+				}})
+			}
+		}
+	}))
+	t.Cleanup(srv.Close)
+
+	m := &MCP{URL: srv.URL + "/mcp", HTTP: NewHTTPClient(), Version: "test"}
+	var statuses []string
+	ans, err := m.AskWithProgress(t.Context(), "Question", "", func(msg string) {
+		statuses = append(statuses, msg)
+	})
+	require.NoError(t, err)
+	assert.Equal(t, "Done.", ans.Reply)
+	assert.Equal(t, []string{"searching: qdrant shards", "reading: ENG-412"}, statuses)
+}

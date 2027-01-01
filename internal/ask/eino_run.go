@@ -35,6 +35,7 @@ type AgenticRunRecorder struct {
 	pendingUser      *schema.AgenticMessage
 	pendingAssistant *schema.AgenticMessage
 	pendingResults   map[string]*schema.AgenticMessage
+	observedURLs     map[string]struct{}
 
 	finished bool
 	failed   error
@@ -77,6 +78,7 @@ func newAgenticRunRecorder(sessionID uuid.UUID, nextTurn int, pendingUser *schem
 		},
 		pendingUser:    pendingUser,
 		pendingResults: make(map[string]*schema.AgenticMessage),
+		observedURLs:   make(map[string]struct{}),
 	}, nil
 }
 
@@ -220,8 +222,31 @@ func (r *AgenticRunRecorder) CaptureToolResult(msg *schema.AgenticMessage) error
 	if _, exists := r.pendingResults[result.CallID]; exists {
 		return fmt.Errorf("ask run recorder: duplicate result for call %q", result.CallID)
 	}
+	for _, blk := range result.Content {
+		if blk == nil || blk.Text == nil || blk.Text.Text == "" {
+			continue
+		}
+		for _, u := range extractURLsFromToolOutput(blk.Text.Text) {
+			r.observedURLs[u] = struct{}{}
+		}
+	}
 	r.pendingResults[result.CallID] = msg
 	return nil
+}
+
+// ObservedURLs returns a snapshot of every URL extracted from tool results
+// captured across all rounds of this run.
+func (r *AgenticRunRecorder) ObservedURLs() []string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if len(r.observedURLs) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(r.observedURLs))
+	for u := range r.observedURLs {
+		out = append(out, u)
+	}
+	return out
 }
 
 func pendingCallNames(msg *schema.AgenticMessage) map[string]string {

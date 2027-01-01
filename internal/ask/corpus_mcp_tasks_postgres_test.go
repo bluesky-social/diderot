@@ -161,6 +161,36 @@ func TestPostgresCorpusTaskBackendStoresFailedPayload(t *testing.T) {
 	require.Nil(t, got.result)
 }
 
+func TestPostgresCorpusTaskBackendUpdatesWorkingStatusOnly(t *testing.T) {
+	pool := testPool(t)
+	backend := newPostgresCorpusTaskBackend(pool)
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	ttlMS := uint64(taskTTL / time.Millisecond)
+	pollMS := uint64(taskPollInterval / time.Millisecond)
+	taskID := uuid.NewString()
+	require.NoError(t, backend.Create(t.Context(), &storedCorpusTask{
+		owner: "alex@example.com", expiresAt: now.Add(taskTTL),
+		descriptor: taskDescriptor{
+			TaskID: taskID, Status: "working", CreatedAt: now.Format(time.RFC3339Nano),
+			LastUpdatedAt: now.Format(time.RFC3339Nano), TTLMS: &ttlMS, PollIntervalMS: &pollMS,
+		},
+	}))
+
+	// Working task accepts status updates (and strips NUL bytes cleanly).
+	require.NoError(t, backend.UpdateStatus(t.Context(), "alex@example.com", taskID, "searching: qdrant\x00 shards", now.Add(time.Second)))
+	got, err := backend.Get(t.Context(), "alex@example.com", taskID)
+	require.NoError(t, err)
+	require.Equal(t, "searching: qdrant shards", got.descriptor.StatusMessage)
+
+	// Once cancelled, a late UpdateStatus never overwrites the terminal message.
+	require.NoError(t, backend.Cancel(t.Context(), "alex@example.com", taskID, now.Add(2*time.Second)))
+	require.NoError(t, backend.UpdateStatus(t.Context(), "alex@example.com", taskID, "late status", now.Add(3*time.Second)))
+	got, err = backend.Get(t.Context(), "alex@example.com", taskID)
+	require.NoError(t, err)
+	require.Equal(t, "cancelled", got.descriptor.Status)
+	require.Equal(t, "cancelled by client", got.descriptor.StatusMessage)
+}
+
 func TestPostgresCorpusTaskBackendCleansExpiredRows(t *testing.T) {
 	pool := testPool(t)
 	backend := newPostgresCorpusTaskBackend(pool)

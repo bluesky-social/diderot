@@ -87,6 +87,7 @@ type storedCorpusTask struct {
 type corpusTaskBackend interface {
 	Create(ctx context.Context, task *storedCorpusTask) error
 	Get(ctx context.Context, owner, taskID string) (*storedCorpusTask, error)
+	UpdateStatus(ctx context.Context, owner, taskID, message string, at time.Time) error
 	Finish(ctx context.Context, owner, taskID, status string, result *mcp.CallToolResult, rpcError *taskRPCError, at time.Time) error
 	Cancel(ctx context.Context, owner, taskID string, at time.Time) error
 	Delete(ctx context.Context, taskID string) error
@@ -241,7 +242,8 @@ func (s *corpusTaskStore) create(requestCtx context.Context, lease CorpusAskLeas
 }
 
 func (s *corpusTaskStore) run(ctx context.Context, runner CorpusAskRunner, notifier AskInvocationNotifier, task *storedCorpusTask, sessionID uuid.UUID, input askMCPInput) {
-	result, err := runMCPAsk(ctx, runner, notifier, task.owner, scopesFromContext(ctx), sessionID, input)
+	emitter := s.newStatusEmitter(ctx, task.owner, task.descriptor.TaskID)
+	result, err := runMCPAsk(ctx, runner, notifier, task.owner, scopesFromContext(ctx), sessionID, input, emitter)
 	now := s.now().UTC()
 	defer s.removeCancel(task.descriptor.TaskID)
 	if TurnCancelled(ctx) {
@@ -472,6 +474,71 @@ func (b *memoryCorpusTaskBackend) Get(_ context.Context, owner, taskID string) (
 		return nil, errCorpusTaskNotFound
 	}
 	return cloneStoredCorpusTask(task), nil
+}
+
+// newStatusEmitter returns a StatusEmitter that records human-readable tool
+// progress into mcp_tasks.status_message for tasks/get polling clients. Updates
+// are best-effort, deduplicated, and rate-limited so parallel tool bursts never
+// hammer Postgres or slow down a turn.
+func (s *corpusTaskStore) newStatusEmitter(ctx context.Context, owner, taskID string) StatusEmitter {
+	var (
+		mu      sync.Mutex
+		lastMsg string
+	)
+	return func(update StatusUpdate) {
+		msg := formatTaskStatusMessage(update)
+		if msg == "" {
+			return
+		}
+		mu.Lock()
+		if msg == lastMsg {
+			mu.Unlock()
+			return
+		}
+		lastMsg = msg
+		now := s.now().UTC()
+		mu.Unlock()
+
+		updateCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+		defer cancel()
+		_ = s.backend.UpdateStatus(updateCtx, owner, taskID, msg, now)
+	}
+}
+
+func formatTaskStatusMessage(u StatusUpdate) string {
+	verb := strings.TrimSpace(u.Verb)
+	detail := strings.TrimSpace(u.Summary)
+	if verb == "" && detail == "" {
+		return ""
+	}
+	var sb strings.Builder
+	if verb != "" {
+		sb.WriteString(verb)
+	}
+	if detail != "" {
+		if sb.Len() > 0 {
+			sb.WriteString(": ")
+		}
+		sb.WriteString(detail)
+	}
+	if u.State == StatusComplete {
+		if out := strings.TrimSpace(u.Output); out != "" {
+			sb.WriteString(" (")
+			sb.WriteString(out)
+			sb.WriteByte(')')
+		}
+	}
+	return stripNUL(sb.String())
+}
+
+func (b *memoryCorpusTaskBackend) UpdateStatus(_ context.Context, owner, taskID, message string, at time.Time) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if task, ok := b.tasks[taskID]; ok && task.owner == owner && task.descriptor.Status == "working" && at.Before(task.expiresAt) {
+		task.descriptor.StatusMessage = message
+		task.descriptor.LastUpdatedAt = at.Format(time.RFC3339Nano)
+	}
+	return nil
 }
 
 func (b *memoryCorpusTaskBackend) Finish(_ context.Context, owner, taskID, status string, result *mcp.CallToolResult, rpcError *taskRPCError, at time.Time) error {

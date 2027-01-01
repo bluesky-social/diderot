@@ -31,6 +31,13 @@ func (f *fakeExactReferenceLookup) SlackEventContent(_ context.Context, id int64
 func (f *fakeExactReferenceLookup) LinearEventID(_ context.Context, key string) (int64, error) {
 	return f.ids["linear:"+key], nil
 }
+func (f *fakeExactReferenceLookup) NotionEventID(_ context.Context, pageID string) (int64, error) {
+	id, ok := f.ids["notion:"+pageID]
+	if !ok {
+		return 0, errors.New("missing")
+	}
+	return id, nil
+}
 
 func (f *fakeExactReferenceLookup) ZendeskEventID(_ context.Context, key string, allowedScopes []string) (int64, error) {
 	id := f.ids["zendesk:"+key]

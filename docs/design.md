@@ -757,9 +757,15 @@ from the name the turn read, so a saved name applies without a restart.
 In Slack, a thread is one session and a one-to-one DM is one session per
 user. Discord also keys each thread or DM by a hash of the audience's
 effective scopes: unchanged scopes keep the same key, and restoring a previous
-scope set can resume its earlier conversation and history. Follow-up turns
-replay the persisted agent history (`ask_messages`, `ask_tool_calls`), so the
-model sees earlier questions, tool calls, and answers.
+scope set can resume its earlier conversation and history. Follow-up turns replay the persisted agent history (`ask_messages`,
+`ask_tool_calls`), so the model sees earlier questions, tool calls, and
+answers. On replay, the most recent two exchanges stay verbatim while bulky
+tool outputs (`> 4 KiB`) from older exchanges are projected to compact stubs
+with their referenced `event_id`s (leaving the stored audit rows untouched).
+Before an answer is persisted or delivered, every URL it contains is verified
+against the session's grounded allowlist (current hits, exact references,
+user/thread inputs, and user/tool-role history), neutralizing ungrounded links
+and counting them in `diderot_ask_ungrounded_urls_total`.
 
 **Prompts** (`internal/promptcatalog`). All model instruction text is one
 catalog stored in the database as immutable `prompt_releases`, with one
@@ -786,7 +792,9 @@ build.
 
 MCP `ask` tasks are rows in `mcp_tasks`, so `tasks/get` and `tasks/cancel`
 answer on any replica, and the replica running a task polls its row for a
-cancellation. A replica shutting down takes no new task and waits for those
+cancellation while writing deduplicated live tool-step progress into
+`mcp_tasks.status_message` (`diderot ask` prints these progress updates as it
+polls). A replica shutting down takes no new task and waits for those
 it runs to record their results, until its drain deadline; it fails those
 still running then ("task execution interrupted; retry ask").
 
