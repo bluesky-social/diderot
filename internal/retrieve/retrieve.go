@@ -14,7 +14,10 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"sort"
+	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -56,8 +59,14 @@ const (
 // type so upstream callers don't have to import qdrantstore.
 // Fields map 1:1; zero values mean "no constraint."
 type Filters struct {
-	Sources        []string
-	Actors         []string
+	Sources []string
+	Actors  []string
+	// Channels restricts the search to messages of these Slack or Discord
+	// channels, each given as a name (with or without '#'), a channel ID,
+	// or a channel or message URL. Resolved against AllowedScopes via the
+	// same visibility rules as List: an unauthorized channel fails with
+	// ErrListChannelNotFound identically to an unknown channel.
+	Channels       []string
 	OccurredAfter  time.Time
 	OccurredBefore time.Time
 	// AllowedScopes is the visibility boundary for this retrieval.
@@ -266,12 +275,14 @@ type Result struct {
 type LatencyBreakdown struct {
 	EmbedMS       int64 `json:"embed_ms"`
 	SearchMS      int64 `json:"search_ms"`
+	LexicalMS     int64 `json:"lexical_ms,omitempty"`
 	DereferenceMS int64 `json:"dereference_ms"`
 	TotalMS       int64 `json:"total_ms"`
 }
 
-// Retrieve runs the five-step query pipeline and returns the hits.
-// Errors surface as-is — callers decide whether to 500 or fall back
+// Retrieve runs hybrid dense (Qdrant) + lexical (Postgres FTS) retrieval fused
+// with Reciprocal Rank Fusion, then dereferences the winning chunks from
+// Postgres. Errors surface as-is — callers decide whether to 500 or fall back
 // to a degraded response.
 func (r *Retriever) Retrieve(ctx context.Context, req Request) (*Result, error) {
 	if req.Question == "" {
@@ -279,7 +290,45 @@ func (r *Retriever) Retrieve(ctx context.Context, req Request) (*Result, error) 
 	}
 	req.Filters.Sources = trimFilterValues(req.Filters.Sources)
 	req.Filters.Actors = trimFilterValues(req.Filters.Actors)
-	eachSource := len(req.Filters.Sources) != 1
+	req.Filters.Channels = trimFilterValues(req.Filters.Channels)
+
+	v := r.vectors.Load()
+	if v == nil {
+		return nil, ErrNotSetUp
+	}
+
+	resolvedChannels, err := r.resolveListChannels(ctx, req.Filters.Channels, req.Filters.AllowedScopes)
+	if err != nil {
+		return nil, err
+	}
+
+	effectiveScopes := events.ReadableScopes(req.Filters.AllowedScopes)
+	effectiveSources := req.Filters.Sources
+	if len(req.Filters.Channels) > 0 {
+		// Narrow scopes to the exact resolved channels (every Slack and Discord
+		// channel carries its own channel scope in both Postgres and Qdrant).
+		effectiveScopes = channelScopes(resolvedChannels)
+		// Infer/intersect sources from the resolved channels so searching one
+		// Slack channel with sources unset acts as a single-source search
+		// (default top_k=20 rather than EachSourceDefault=5).
+		chanSources := channelSources(resolvedChannels)
+		if len(effectiveSources) == 0 {
+			effectiveSources = chanSources
+		} else {
+			filtered := make([]string, 0, len(effectiveSources))
+			for _, s := range effectiveSources {
+				if slices.Contains(chanSources, s) {
+					filtered = append(filtered, s)
+				}
+			}
+			if len(filtered) == 0 {
+				return &Result{EmbedModelID: v.embedder.ID()}, nil
+			}
+			effectiveSources = filtered
+		}
+	}
+
+	eachSource := len(effectiveSources) != 1
 	topK := req.TopK
 	switch {
 	case eachSource && topK <= 0:
@@ -290,94 +339,98 @@ func (r *Retriever) Retrieve(ctx context.Context, req Request) (*Result, error) 
 		topK = 20
 	}
 
-	v := r.vectors.Load()
-	if v == nil {
-		return nil, ErrNotSetUp
+	total := time.Now()
+	out := &Result{EmbedModelID: v.embedder.ID()}
+	if len(effectiveScopes) == 0 {
+		out.Latency.TotalMS = time.Since(total).Milliseconds()
+		return out, nil
 	}
 
-	total := time.Now()
-	out := &Result{}
+	plan := buildLexicalPlan(req.Question)
 
-	// 1. Embed the question.
+	// Run the Postgres lexical leg in parallel with Embed + Qdrant dense search:
+	// lexical does not depend on the query vector, so it typically finishes
+	// before Embed returns over the network.
+	var (
+		wg        sync.WaitGroup
+		lexHits   []lexicalHit
+		lexErr    error
+		lexDur    time.Duration
+		rawHits   []qdrantstore.Hit
+		denseErr  error
+		embedDur  time.Duration
+		searchDur time.Duration
+	)
+
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		t := time.Now()
+		lexHits, lexErr = r.lexicalSearch(ctx, plan, req.Filters, resolvedChannels, effectiveScopes, effectiveSources, eachSource, int(r.overfetch))
+		lexDur = time.Since(t)
+	}()
+
+	// Dense leg: Embed + Qdrant Search.
 	t := time.Now()
 	vecs, err := v.embedder.Embed(ctx, []string{req.Question})
+	embedDur = time.Since(t)
 	if err != nil {
-		return nil, fmt.Errorf("embed question: %w", err)
-	}
-	if len(vecs) != 1 {
-		return nil, fmt.Errorf("embedder returned %d vectors, want 1", len(vecs))
-	}
-	queryVec := vecs[0]
-	out.Latency.EmbedMS = time.Since(t).Milliseconds()
-	out.EmbedModelID = v.embedder.ID()
-
-	// 2. qdrant.Search — over-fetch so dedup has headroom.
-	t = time.Now()
-	excluded, err := r.conversationChunkIDs(ctx, req.Filters.ExcludeConversations)
-	if err != nil {
-		return nil, fmt.Errorf("resolve excluded conversations: %w", err)
-	}
-	filters := qdrantstore.SearchFilters{
-		Sources:         req.Filters.Sources,
-		Actors:          req.Filters.Actors,
-		OccurredAfter:   req.Filters.OccurredAfter,
-		OccurredBefore:  req.Filters.OccurredBefore,
-		AllowedScopes:   req.Filters.AllowedScopes,
-		ExcludePointIDs: excluded,
-	}
-	var rawHits []qdrantstore.Hit
-	if eachSource {
-		// The same headroom for each source as a search of one source has:
-		// an event's chunks are folded into its best one, and a long page
-		// can put dozens of chunks ahead of the next event.
-		rawHits, err = v.store.SearchEachSource(ctx, queryVec, filters, r.overfetch)
-		// Best first overall, so that the fold below keeps each event's
-		// best chunk and each source's best events.
-		sort.SliceStable(rawHits, func(i, j int) bool { return rawHits[i].Score > rawHits[j].Score })
+		denseErr = fmt.Errorf("embed question: %w", err)
+	} else if len(vecs) != 1 {
+		denseErr = fmt.Errorf("embedder returned %d vectors, want 1", len(vecs))
 	} else {
-		rawHits, err = v.store.Search(ctx, queryVec, filters, r.overfetch)
+		t = time.Now()
+		excluded, exErr := r.conversationChunkIDs(ctx, req.Filters.ExcludeConversations)
+		if exErr != nil {
+			denseErr = fmt.Errorf("resolve excluded conversations: %w", exErr)
+		} else {
+			filters := qdrantstore.SearchFilters{
+				Sources:         effectiveSources,
+				Actors:          req.Filters.Actors,
+				OccurredAfter:   req.Filters.OccurredAfter,
+				OccurredBefore:  req.Filters.OccurredBefore,
+				AllowedScopes:   effectiveScopes,
+				ExcludePointIDs: excluded,
+			}
+			if eachSource {
+				rawHits, denseErr = v.store.SearchEachSource(ctx, vecs[0], filters, r.overfetch)
+				if denseErr == nil {
+					sort.SliceStable(rawHits, func(i, j int) bool { return rawHits[i].Score > rawHits[j].Score })
+				}
+			} else {
+				rawHits, denseErr = v.store.Search(ctx, vecs[0], filters, r.overfetch)
+			}
+			if denseErr != nil {
+				denseErr = fmt.Errorf("qdrant search: %w", denseErr)
+			}
+		}
+		searchDur = time.Since(t)
 	}
-	if err != nil {
-		return nil, fmt.Errorf("qdrant search: %w", err)
-	}
-	out.Latency.SearchMS = time.Since(t).Milliseconds()
 
-	// 3. Dedup by event_id — keep the best-scoring chunk per event.
-	// qdrant returns hits already sorted by score desc, so the
-	// first time we see a given event_id is the one to keep.
-	seen := make(map[int64]bool, len(rawHits))
-	deduped := make([]qdrantstore.Hit, 0, len(rawHits))
-	kept := map[string]int{}
-	for _, h := range rawHits {
-		if h.EventID == 0 {
-			// Missing payload — qdrant row without event_id. Skip
-			// rather than try to dereference garbage.
-			r.logger.Warn("retrieve: qdrant hit with no event_id", "chunk_id", h.ChunkID)
-			continue
-		}
-		if seen[h.EventID] {
-			continue
-		}
-		seen[h.EventID] = true
-		// More than is wanted from each source goes to Postgres: an event
-		// deleted or moved out of scope since it was indexed is dropped
-		// there, and must not cost its source a place. (A search of one
-		// source has no Source on its hits and counts them together.)
-		if kept[h.Source] >= topK+staleHeadroom {
-			continue
-		}
-		kept[h.Source]++
-		deduped = append(deduped, h)
+	wg.Wait()
+	out.Latency.EmbedMS = embedDur.Milliseconds()
+	out.Latency.SearchMS = searchDur.Milliseconds()
+	out.Latency.LexicalMS = lexDur.Milliseconds()
+
+	if denseErr != nil {
+		return nil, denseErr
 	}
+	if lexErr != nil {
+		// Lexical degradation must never break retrieval when dense search succeeded.
+		r.logger.Warn("retrieve: lexical search failed; continuing with dense hits", "err", lexErr)
+		lexHits = nil
+	}
+
+	// Fuse dense + lexical candidates with Reciprocal Rank Fusion, deduped by event_id.
+	deduped := fuseRRF(rawHits, lexHits, plan.hasIdentifiers, eachSource, topK)
 	if len(deduped) == 0 {
 		out.Latency.TotalMS = time.Since(total).Milliseconds()
 		return out, nil
 	}
 
-	// 4. Dereference — one SELECT with JOIN pulling chunk content
-	// + event metadata for the whole deduped set.
+	// Dereference — one SELECT with JOIN pulling chunk content + event metadata.
 	t = time.Now()
-	hits, err := r.dereference(ctx, deduped, req.Filters.AllowedScopes)
+	hits, err := r.dereference(ctx, deduped, effectiveScopes, resolvedChannels)
 	if err != nil {
 		return nil, fmt.Errorf("dereference: %w", err)
 	}
@@ -398,6 +451,35 @@ func (r *Retriever) Retrieve(ctx context.Context, req Request) (*Result, error) 
 	return out, nil
 }
 
+func channelScopes(ch listChannels) []string {
+	scopes := make([]string, 0, len(ch.slack)+len(ch.others))
+	for _, id := range ch.slack {
+		s := events.ScopeChannel(id)
+		if !slices.Contains(scopes, s) {
+			scopes = append(scopes, s)
+		}
+	}
+	for _, m := range ch.others {
+		if !slices.Contains(scopes, m.Scope) {
+			scopes = append(scopes, m.Scope)
+		}
+	}
+	return scopes
+}
+
+func channelSources(ch listChannels) []string {
+	var sources []string
+	if len(ch.slack) > 0 {
+		sources = append(sources, "slack")
+	}
+	for _, m := range ch.others {
+		if !slices.Contains(sources, m.Source) {
+			sources = append(sources, m.Source)
+		}
+	}
+	return sources
+}
+
 // dereference executes a single SELECT pulling chunk content +
 // parent event metadata for the supplied qdrant hits. Filters out
 // deleted events. Durable Qdrant deletion is asynchronous, so a tombstoned
@@ -409,8 +491,8 @@ func (r *Retriever) Retrieve(ctx context.Context, req Request) (*Result, error) 
 // a denormalized copy that can lag while a queued delta drains; the
 // events.scope column is the source of truth and this clause is
 // what guarantees no stale-payload leak.
-func (r *Retriever) dereference(ctx context.Context, qHits []qdrantstore.Hit, allowedScopes []string) ([]Hit, error) {
-	// Preserve qdrant's score ordering: SELECT ... WHERE id = ANY($1)
+func (r *Retriever) dereference(ctx context.Context, qHits []qdrantstore.Hit, allowedScopes []string, channels listChannels) ([]Hit, error) {
+	// Preserve fused score ordering: SELECT ... WHERE id = ANY($1)
 	// returns in arbitrary order, so we build an id-index map and
 	// re-sort at the end.
 	chunkIDs := make([]int64, len(qHits))
@@ -427,7 +509,8 @@ func (r *Retriever) dereference(ctx context.Context, qHits []qdrantstore.Hit, al
 	// is read live at query time so a channel rename reflects
 	// within ~5min (next reconcile) without any backfill against
 	// existing events rows.
-	derefSQL := `
+	var sb strings.Builder
+	sb.WriteString(`
 		SELECT
 			c.id,
 			c.content,
@@ -456,9 +539,29 @@ func (r *Retriever) dereference(ctx context.Context, qHits []qdrantstore.Hit, al
 		LEFT JOIN slack_channel_info ci ON ci.channel_id = d.channel_id
 		LEFT JOIN event_documents ed ON ed.id = c.event_document_id
 		WHERE c.id = ANY($1)
-		  AND e.deleted = false AND e.scope = ANY($2)`
+		  AND e.deleted = false AND e.scope = ANY($2)`)
 	args := []any{chunkIDs, events.ReadableScopes(allowedScopes)}
-	rows, err := r.pool.Query(ctx, derefSQL, args...)
+	if len(channels.slack) > 0 || len(channels.others) > 0 {
+		var match []string
+		if len(channels.slack) > 0 {
+			args = append(args, channels.slack)
+			match = append(match, fmt.Sprintf("d.channel_id = ANY($%d)", len(args)))
+		}
+		if len(channels.others) > 0 {
+			srcs := make([]string, 0, len(channels.others))
+			pfxs := make([]string, 0, len(channels.others))
+			for _, c := range channels.others {
+				srcs = append(srcs, c.Source)
+				pfxs = append(pfxs, c.ExternalIDPrefix)
+			}
+			args = append(args, srcs, pfxs)
+			match = append(match, fmt.Sprintf(`EXISTS (
+				SELECT 1 FROM unnest($%d::text[], $%d::text[]) AS ch(source, prefix)
+				 WHERE e.source = ch.source AND starts_with(e.external_id, ch.prefix))`, len(args)-1, len(args)))
+		}
+		fmt.Fprintf(&sb, " AND (%s)", strings.Join(match, " OR "))
+	}
+	rows, err := r.pool.Query(ctx, sb.String(), args...)
 	if err != nil {
 		return nil, fmt.Errorf("dereference query: %w", err)
 	}

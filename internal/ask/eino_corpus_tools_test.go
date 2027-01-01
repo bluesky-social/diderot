@@ -42,7 +42,7 @@ func TestEinoRetrieveToolSchema(t *testing.T) {
 	rawSchema, err := json.Marshal(retrieveSchemaJSON)
 	require.NoError(t, err)
 	normalizedDesc := strings.Join(strings.Fields(info.Desc+" "+string(rawSchema)), " ")
-	if !strings.Contains(normalizedDesc, "Semantic search over the organization's corpus") {
+	if !strings.Contains(normalizedDesc, "Hybrid semantic and full-text search over the organization's corpus") {
 		t.Errorf("description lost the corpus contract:\n%q", info.Desc)
 	}
 	if !strings.Contains(normalizedDesc, "one-to-one and group DMs between other people are never indexed") {

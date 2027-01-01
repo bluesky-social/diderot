@@ -14,10 +14,11 @@ and replies with citations. People reach it through `@diderot`
 in Slack, the bot in Discord, and MCP; administrators run it from the
 browser at `/admin`.
 
-Retrieval is **vector-only**. The question is embedded, Qdrant returns
-approximate nearest neighbours by cosine distance under a mandatory
-permission filter, results are deduplicated per event, and Postgres supplies
-the matched text. There is no reranker and no lexical (BM25) leg.
+Retrieval is **hybrid (dense + lexical with RRF)**. The question is embedded
+and searched in Qdrant (cosine ANN) in parallel with a Postgres full-text
+(`event_chunks.search_tsv` GIN) query under a mandatory permission filter;
+candidates are fused per event with Reciprocal Rank Fusion and dereferenced
+from Postgres. There is no cross-encoder reranker.
 
 ## Sources
 
@@ -211,7 +212,7 @@ transaction.
 
 `event_chunks` holds the text slices sent to the embedder:
 
-- `content` and `context_prefix`
+- `content`, `context_prefix`, and `search_tsv` (identifier-aware Postgres `tsvector` indexed with a partial GIN index; populated inline on write and drained for legacy rows by the leader's `fts-backfill` worker)
 - `kind`: `text`, `image_caption`, or `document_text`
 - `event_document_id`, so replacing one attachment never erases a sibling's
   chunks
@@ -224,10 +225,14 @@ transaction.
 The Qdrant point ID is `event_chunks.id`.
 
 **Chunking** (`internal/chunk/chunk.go`): a body of up to 1500 runes becomes
-one chunk. Longer bodies are cut into windows of about 1000 runes with 200
-runes of overlap, broken at whitespace within a 64-rune lookback. Every
-source uses this chunker. Attachment text is split into sections first
-(`internal/attachments/docs/split.go`).
+one chunk. Longer bodies with Markdown structure (headings, fenced code blocks,
+tables, or blank-line paragraphs) are split on logical block boundaries so code
+fences and tables are kept intact (or re-wrapped / header-repeated when
+oversized), and each chunk records its active heading breadcrumb (`H1 > H2 > H3`)
+into `event_chunks.context_prefix`. Unstructured walls of text fall back to
+1000-rune sliding windows with 200 runes of overlap broken at whitespace within
+a 64-rune lookback. Every source uses this chunker. Attachment text is split
+into sections first (`internal/attachments/docs/split.go`).
 
 **Context prefix.** The embedder embeds `context_prefix + "\n\n" + content`
 (`internal/embedder/worker.go`). The prefix gives a short chunk enough topic
@@ -389,7 +394,7 @@ an administrator has paused them with the switch on the same page.
   a custom admin UI section (Slack's channel counts, Notion's managed roots,
   Discord's servers and channels); `ScopeGranter` lets a source grant
   source-specific scopes from a caller's scopes (Discord); and `ChannelFinder`
-  resolves channels for `list`'s `channels` filter (Discord).
+  resolves channels for `retrieve` and `list`'s `channels` filter (Discord).
 - **Each Run** holds every worker of its source. Notion's, Linear's, and
   Zendesk's live in their connector packages; Slack's, Discord's, and the
   session feed's are wrapped in `cmd/diderot` so the leader term can pass them
@@ -547,31 +552,44 @@ described.
 
 ## Retrieval
 
-### `retrieve` (`internal/retrieve/retrieve.go`)
+### `retrieve` (`internal/retrieve/retrieve.go`, `internal/retrieve/lexical.go`)
 
-1. Embed the question (no cache).
-2. Run one Qdrant query for **100 points** with the collection's default
-   search parameters. The query has a mandatory scope filter, plus optional
-   `source`, actor (`actor_id` or `actor_canonical`), and `occurred_at`
-   range filters.
-3. Keep the best-scoring chunk per `event_id`.
-4. Read the matched chunks from Postgres, re-checking
-   `deleted = false AND scope = ANY(allowed)`. A stale Qdrant payload
-   therefore can never leak an event, and points deleted but not yet purged
-   are dropped.
-5. Return the top K events (**default 20**) in cosine order.
+1. Resolve any `channels` filter through `slack_channel_info` and any
+   `ChannelFinder` (Discord), narrowing the allowed scopes to the resolved
+   channel scopes (unauthorized channels fail with the same error as unknown
+   ones).
+2. Run two candidate legs **in parallel**:
+   - **Dense leg:** Embed the question (no cache) and run one Qdrant query for
+     **100 points** with mandatory scope filtering plus optional `source`,
+     actor (`actor_id` or `actor_canonical`), and `occurred_at` range filters.
+   - **Lexical leg:** Parse the question into a GIN-friendly Postgres `tsquery`
+     over `event_chunks.search_tsv` (extracting technical identifiers such as
+     `PLA-1337`, `SQLSTATE 40P01`, `DIDEROT_AUTH_MODE`, camelCase symbols,
+     paths, hostnames, and quoted phrases; running conjunctive AND first with a
+     selective 2-term pairwise fallback for prose questions) using the same
+     Postgres visibility, channel, source, actor, time, and conversation
+     exclusions.
+3. Fuse dense and lexical candidates by `event_id` using **Reciprocal Rank
+   Fusion** (`k = 60`), weighting exact identifier matches higher while keeping
+   dense ranking dominant on pure semantic paraphrases.
+4. Dereference the winning chunks from Postgres, re-checking
+   `deleted = false AND scope = ANY(allowed)` (and any channel filter). A stale
+   Qdrant payload can never leak an event, and deleted points are dropped.
+5. Return the top K events (**default 20**) in fused score order.
 
-That is a search of one source. A search that names several sources, or
-none, ranks each source on its own: one grouped Qdrant query returns the
-best points of every source, and the result is the top K events of each
-(**default 5, at most 10**), best first overall. Ranked together, the
-sources with the most events take every place, and a page or an issue that
-answers the question is never returned. An unfiltered search therefore covers every source fairly, which is why Ask
-begins with one. Each of Ask's `retrieve` results also includes a
-`not_searched` list of sources not yet queried in the current turn,
-discouraging premature "not found" answers.
+That is a search of one source (or channels within one source). A search that
+names several sources, or none, ranks each source on its own: both the grouped
+Qdrant query and the partitioned Postgres lexical query return candidates for
+every source, and the result is the top K events of each (**default 5, at most
+10**), best first overall. Ranked together, the sources with the most events
+take every place, and a page or an issue that answers the question is never
+returned. An unfiltered search therefore covers every source fairly, which is
+why Ask begins with one. Each of Ask's `retrieve` results also includes a
+`not_searched` list of sources not yet queried in the current turn (channel-scoped
+searches do not mark whole sources as searched), discouraging premature "not
+found" answers.
 
-There is no reranking, no recency weighting, and no lexical leg.
+There is no cross-encoder reranker and no recency weighting.
 
 ### `list` (`internal/retrieve/list.go`)
 
@@ -983,7 +1001,7 @@ Overview.
   nothing compares what is stored with what history returns, so a delete
   that arrived while the bot was disconnected, and that Slack did not
   redeliver, is not applied.
-- **Retrieval is vector-only**, with no reranking or lexical matching.
+- **Retrieval is hybrid dense + lexical (RRF)**, with no cross-encoder reranker.
 - **Document extraction cost is an estimate.** The cost recorded for a
   document, and the $10 cap that stops extracting one, are computed from
   list prices as of November 2026.

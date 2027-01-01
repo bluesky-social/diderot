@@ -17,6 +17,7 @@ import (
 	"github.com/bluesky-social/diderot/internal/events"
 	"github.com/bluesky-social/diderot/internal/promptcatalog"
 	"github.com/bluesky-social/diderot/internal/qdrantstore"
+	"github.com/bluesky-social/diderot/internal/retrieve"
 	"github.com/bluesky-social/diderot/internal/scheduledreport"
 	"github.com/bluesky-social/diderot/internal/scopesync"
 	"github.com/bluesky-social/diderot/internal/sessioningest"
@@ -110,6 +111,9 @@ func runLeaderTerm(ctx context.Context, w leaderWork, models *inferenceModels) {
 	}
 
 	addAskTitleWorker(sup, cfg, models, w.pool, logger)
+	sup.AddFunc("fts-backfill", func(ctx context.Context) error {
+		return retrieve.RunFTSBackfill(ctx, w.pool, logger)
+	})
 	addVectorWork(sup, w, models, logger)
 	images := addCaptionWorker(sup, cfg, models, w.pool, w.mirror, w.registries.Sources, logger)
 	ingest := addPushIngest(sup, cfg, models, w.pool, w.readers.sink, w.prompts, w.summaries, summaryThresholds(w.settings), pushStore, pushErr, logger)

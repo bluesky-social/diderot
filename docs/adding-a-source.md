@@ -176,7 +176,7 @@ filters for `list`.
   a source grant additional source-specific scopes (such as
   `discord-channel:<id>`) based on the caller's existing scopes.
 - **`ChannelFinder`**: `FindChannels(ctx, deps, entry) ([]Channel, error)`
-  resolves channel names or IDs for the `list` tool's `channels` filter.
+  resolves channel names or IDs for the `retrieve` and `list` tools' `channels` filter.
 
 ## Rules
 

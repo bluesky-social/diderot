@@ -8,9 +8,10 @@ in Slack, in Discord, over the HTTP API, and as an MCP server for your own
 agents and tools. You run one server and administer it in the browser at
 `/admin`.
 
-Retrieval is vector-only: the question is embedded, Qdrant returns the nearest
-chunks the caller is allowed to see, and results are deduplicated per event.
-There is no reranker and no keyword index.
+Retrieval is hybrid: the question is embedded for Qdrant dense ANN search in
+parallel with a Postgres full-text (`tsvector`) query, fused per event with
+Reciprocal Rank Fusion under a mandatory permission filter. There is no
+cross-encoder reranker.
 
 ## Features
 

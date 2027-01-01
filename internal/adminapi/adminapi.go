@@ -550,6 +550,7 @@ type retrieveRequest struct {
 	Question       string    `json:"question"`
 	Sources        []string  `json:"sources,omitempty"`
 	Actors         []string  `json:"actors,omitempty"`
+	Channels       []string  `json:"channels,omitempty"`
 	OccurredAfter  time.Time `json:"occurred_after,omitempty"`
 	OccurredBefore time.Time `json:"occurred_before,omitempty"`
 	TopK           int       `json:"top_k,omitempty"`
@@ -575,6 +576,7 @@ func (s *Server) handleRetrieve(w http.ResponseWriter, r *http.Request) {
 		Filters: retrieve.Filters{
 			Sources:        req.Sources,
 			Actors:         req.Actors,
+			Channels:       req.Channels,
 			OccurredAfter:  req.OccurredAfter,
 			OccurredBefore: req.OccurredBefore,
 			// Visibility boundary for this caller's identity. Always
@@ -587,6 +589,10 @@ func (s *Server) handleRetrieve(w http.ResponseWriter, r *http.Request) {
 	})
 	if errors.Is(err, retrieve.ErrNotSetUp) {
 		http.Error(w, err.Error(), http.StatusServiceUnavailable)
+		return
+	}
+	if errors.Is(err, retrieve.ErrListChannelNotFound) {
+		badRequest(w, err)
 		return
 	}
 	if err != nil {

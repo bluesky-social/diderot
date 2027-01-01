@@ -71,7 +71,13 @@ func NewEinoRetrieveTool(r CorpusRetriever, sources source.Infos) RegisteredTool
 		if err != nil {
 			return out, err
 		}
-		out.NotSearched = sourceCoverageFromContext(ctx).searched(in.Sources, sources.EventSources())
+		if len(in.Channels) > 0 {
+			// A channel-scoped search covers only those channels, not the whole
+			// corpus or even every channel of Slack/Discord.
+			out.NotSearched = sourceCoverageFromContext(ctx).missing(sources.EventSources())
+		} else {
+			out.NotSearched = sourceCoverageFromContext(ctx).searched(in.Sources, sources.EventSources())
+		}
 		return out, nil
 	}
 
@@ -188,8 +194,8 @@ func padAgentSessionURL(raw string) string {
 // what it does and when to use it, how to phrase a query, and what each
 // field of a hit means. Each source's own description is in the `sources`
 // parameter, from the source registry.
-const retrieveToolDescription = "Semantic search over the organization's corpus. Returns the passages that best match `question`, each with its source, actor, time and, when it has one, a url. Use it to find what was said, decided or done about a topic. To enumerate everything that matches a filter, or to read a Slack or Discord channel over a period, use `list`.\n\n" +
-	"The search ranks by meaning, not by matching words, so describe what you are looking for in the words the content would use. Quotation marks, minus signs, boolean operators and filters written into `question` do nothing: restrict a search with `sources`, `actors` and the time parameters. With `sources` unset, or naming several, each source is ranked on its own and the best `top_k` of each come back, so a small source is not crowded out by a large one: begin with that. Name one source to get more from it. The nearest passages are always returned, however weak, so a hit is not proof of relevance: judge it by its text. An empty result means the filters excluded everything, most often an `actors` value that matches no one or a time bound: loosen them. It never shows that the thing does not exist.\n\n" +
+const retrieveToolDescription = "Hybrid semantic and full-text search over the organization's corpus. Returns the passages that best match `question`, each with its source, actor, time and, when it has one, a url. Use it to find what was said, decided or done about a topic, or to locate exact identifiers, error codes, issue keys, env vars, or paths. To enumerate everything that matches a filter, or to read a Slack or Discord channel chronologically over a period, use `list`.\n\n" +
+	"The search fuses dense semantic similarity with Postgres full-text matching (Reciprocal Rank Fusion), so descriptive phrases, exact identifiers (`PLA-1337`, `SQLSTATE 40P01`, `DIDEROT_AUTH_MODE`), and `\"quoted phrases\"` all work well. Restrict a search with `sources`, `actors`, `channels`, and the time parameters. With `sources` and `channels` unset, or naming several sources, each source is ranked on its own and the best `top_k` of each come back, so a small source is not crowded out by a large one: begin with that. Name one source (or channels within one source) to get more from it. The nearest passages are always returned, however weak, so a hit is not proof of relevance: judge it by its text. An empty result means the filters excluded everything, most often an `actors` value that matches no one or a time bound: loosen them. It never shows that the thing does not exist.\n\n" +
 	"Each hit carries:\n" +
 	"- `event_id`: pass it to `expand` to read the full source.\n" +
 	"- " + resultIdentityDescription + "\n" +
@@ -200,7 +206,7 @@ const retrieveToolDescription = "Semantic search over the organization's corpus.
 // askRetrieveCoverageNote is added to the description Ask reads. An Ask turn
 // keeps a record of the sources it has searched (sourceCoverage); a call
 // over MCP is not part of a turn and gets no such field.
-const askRetrieveCoverageNote = "\n\nBeside `hits`, `not_searched` lists the sources that no search of this turn has covered yet. It is absent when there are none. Nothing can be called absent from the corpus while it is there; a search with `sources` unset clears it."
+const askRetrieveCoverageNote = "\n\nBeside `hits`, `not_searched` lists the sources that no whole-source search of this turn has covered yet (channel-scoped searches do not change it). It is absent when there are none. Nothing can be called absent from the corpus while it is there; a search with both `sources` and `channels` unset clears it."
 
 // retrieveSchema is the JSON schema shown to the model. Kept compact —
 // every property here costs prompt-cache tokens for the lifetime of
@@ -225,6 +231,11 @@ func retrieveSchema(sources source.Infos) json.RawMessage {
       "type": "array",
       "items": {"type": "string"},
       "description": "Limit the search to events by these people. Give each as a full email address (the canonical id of one of their results, or, in Ask, asker.email from the context block): an email matches the same person in every source. The source's own id for a person (source_identity.id of one of their results) also matches, in that source only. A display name does not match here: use list to filter by an exact display name, or take the email from one of the person's results. A filter that matches no one returns no hits and no error."
+    },
+    "channels": {
+      "type": "array",
+      "items": {"type": "string"},
+      "description": "Limit the search to messages in these Slack or Discord channels. Each entry is a channel name (with or without '#'), a channel ID, or a link to the channel or one of its messages. A Discord channel includes its threads and forum posts. A channel that does not exist, or that the caller cannot read, is an error."
     },
     "occurred_after": {
       "type": "string",
