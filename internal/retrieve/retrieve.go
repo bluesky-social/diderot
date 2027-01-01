@@ -362,11 +362,15 @@ func (r *Retriever) Retrieve(ctx context.Context, req Request) (*Result, error) 
 		searchDur time.Duration
 	)
 
+	const lexicalTimeout = 2 * time.Second
+
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
+		lexCtx, cancel := context.WithTimeout(ctx, lexicalTimeout)
+		defer cancel()
 		t := time.Now()
-		lexHits, lexErr = r.lexicalSearch(ctx, plan, req.Filters, resolvedChannels, effectiveScopes, effectiveSources, eachSource, int(r.overfetch))
+		lexHits, lexErr = r.lexicalSearch(lexCtx, plan, req.Filters, resolvedChannels, effectiveScopes, effectiveSources, eachSource, int(r.overfetch))
 		lexDur = time.Since(t)
 	}()
 

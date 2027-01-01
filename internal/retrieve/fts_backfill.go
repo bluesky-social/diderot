@@ -99,11 +99,20 @@ func backfillFTSBatch(ctx context.Context, pool *pgxpool.Pool, batchSize int) (i
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 
-	// Lock parent event rows in ascending id order before touching event_chunks.
+	// Lock parent event rows in ascending id order first, then lock the
+	// target event_chunks rows in ascending id order so concurrent embedder
+	// chunk commits (which lock event_chunks ORDER BY id) never deadlock.
 	if _, err := tx.Exec(ctx, `
 		SELECT id FROM events WHERE id = ANY($1) ORDER BY id FOR UPDATE
 	`, eventIDs); err != nil {
 		return 0, fmt.Errorf("fts backfill lock events: %w", err)
+	}
+	if _, err := tx.Exec(ctx, `
+		SELECT id FROM event_chunks
+		 WHERE event_id = ANY($1) AND search_tsv IS NULL
+		 ORDER BY id FOR UPDATE
+	`, eventIDs); err != nil {
+		return 0, fmt.Errorf("fts backfill lock chunks: %w", err)
 	}
 
 	tag, err := tx.Exec(ctx, `
