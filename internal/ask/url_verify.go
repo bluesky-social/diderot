@@ -13,40 +13,97 @@ import (
 
 // extractURLsFromToolOutput pulls every URL from raw tool output. When raw is
 // JSON (the standard shape of retrieve/list/expand/code/web tool results), it
-// walks decoded string values so JSON escapes (\u0026, \/, \n) are decoded
-// losslessly and adjacent JSON delimiters (`","`, `"}`) never get slurped into
-// a URL. Falls back to direct urlx extraction for plain text.
+// scans JSON string values directly so JSON escapes (\u0026, \/, \n) are
+// decoded losslessly and adjacent JSON delimiters (`","`, `"}`) never get
+// slurped into a URL, without materializing an intermediate map[string]any
+// tree for multi-kilobyte payloads. Falls back to direct urlx extraction for
+// plain text or non-JSON inputs.
 func extractURLsFromToolOutput(raw string) []string {
 	raw = strings.TrimSpace(raw)
-	if raw == "" {
+	if raw == "" || !strings.Contains(raw, "http") {
 		return nil
 	}
-	if strings.HasPrefix(raw, "{") || strings.HasPrefix(raw, "[") {
-		var parsed any
-		if err := json.Unmarshal([]byte(raw), &parsed); err == nil {
-			var out []string
-			collectURLsFromJSON(parsed, &out)
+	if (strings.HasPrefix(raw, "{") && strings.HasSuffix(raw, "}")) ||
+		(strings.HasPrefix(raw, "[") && strings.HasSuffix(raw, "]")) {
+		if out, ok := extractURLsFromJSONStrings(raw); ok {
 			return out
 		}
 	}
 	return urlx.ExtractURLs(raw)
 }
 
-func collectURLsFromJSON(v any, out *[]string) {
-	switch t := v.(type) {
-	case string:
-		if strings.Contains(t, "http://") || strings.Contains(t, "https://") {
-			*out = append(*out, urlx.ExtractURLs(t)...)
+// extractURLsFromJSONStrings walks JSON string literals in raw without
+// allocating intermediate Go maps/slices. It uses IndexByte to skip across
+// non-URL content at SIMD speed, skips object keys and strings without "http",
+// and only invokes json.Unmarshal on URL-bearing strings that contain escapes.
+// Returns ok=false if raw is not well-formed JSON (e.g. an unclosed quote or
+// bare URL outside quotes).
+func extractURLsFromJSONStrings(raw string) ([]string, bool) {
+	var out []string
+	n := len(raw)
+	i := 0
+	for i < n {
+		q := strings.IndexByte(raw[i:], '"')
+		if q < 0 {
+			if strings.Contains(raw[i:], "http") {
+				return nil, false
+			}
+			break
 		}
-	case []any:
-		for _, elem := range t {
-			collectURLsFromJSON(elem, out)
+		if q >= 4 && strings.Contains(raw[i:i+q], "http") {
+			// Valid JSON never has bare "http" outside a quoted string.
+			return nil, false
 		}
-	case map[string]any:
-		for _, elem := range t {
-			collectURLsFromJSON(elem, out)
+		start := i + q
+		pos := start + 1
+		end := -1
+		for pos < n {
+			rel := strings.IndexByte(raw[pos:], '"')
+			if rel < 0 {
+				return nil, false
+			}
+			cand := pos + rel
+			// An odd number of preceding backslashes means this quote is escaped.
+			bs := 0
+			for k := cand - 1; k > start && raw[k] == '\\'; k-- {
+				bs++
+			}
+			if bs%2 == 1 {
+				pos = cand + 1
+				continue
+			}
+			end = cand
+			break
+		}
+		if end < 0 {
+			return nil, false
+		}
+		i = end + 1
+
+		// Skip JSON object keys (next non-whitespace byte is ':').
+		j := i
+		for j < n && isASCIIWhitespace(raw[j]) {
+			j++
+		}
+		if j < n && raw[j] == ':' {
+			continue
+		}
+
+		inner := raw[start+1 : end]
+		if !strings.Contains(inner, "http") {
+			continue
+		}
+		decoded := inner
+		if strings.IndexByte(inner, '\\') >= 0 {
+			if err := json.Unmarshal([]byte(raw[start:end+1]), &decoded); err != nil {
+				return nil, false
+			}
+		}
+		if strings.Contains(decoded, "http://") || strings.Contains(decoded, "https://") {
+			out = append(out, urlx.ExtractURLs(decoded)...)
 		}
 	}
+	return out, true
 }
 
 // normalizeURLForGrounding strips only an optional #fragment and trailing '/'

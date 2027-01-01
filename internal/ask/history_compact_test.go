@@ -99,6 +99,23 @@ func TestCompactHistoryForReplayLeavesShortToolResultsUntouched(t *testing.T) {
 	}
 }
 
+func TestExtractCompactedEventIDsEdgeCases(t *testing.T) {
+	t.Parallel()
+	var sb strings.Builder
+	sb.WriteString(`{"event_id":0,"event_id": "str","event_id" : 42,"event_id":42`)
+	for i := 100; i < 130; i++ {
+		fmt.Fprintf(&sb, `,"event_id":\t%d`, i)
+	}
+	sb.WriteString(`}`)
+	// Note literal "\t" is not whitespace; verify real whitespace and cap at 15.
+	raw := strings.ReplaceAll(sb.String(), `\t`, "\t")
+	ids := extractCompactedEventIDs(raw)
+	require.Len(t, ids, historyCompactMaxEventIDs)
+	require.Equal(t, "42", ids[0])
+	require.Equal(t, "100", ids[1])
+	require.Equal(t, "113", ids[14])
+}
+
 func measureHistoryBytes(history []StoredMessage) int {
 	msgs := make([]*schema.AgenticMessage, len(history))
 	for i, s := range history {
