@@ -251,3 +251,22 @@ func TestParseReferencesNotionURLs(t *testing.T) {
 	require.Equal(t, ReferenceSupporting, refs[2].Role)
 	require.Equal(t, "abcdef01-2345-6789-abcd-ef0123456789", refs[2].Value)
 }
+
+func TestParseReferencesGitHubURLs(t *testing.T) {
+	t.Parallel()
+	input := `See:
+- https://github.com/bluesky-social/diderot/pull/68#discussion_r123
+- https://github.com/Bluesky-Social/Diderot/issues/42
+- https://github.com/bluesky-social/diderot/discussions/7
+- https://github.com/bluesky-social/diderot/releases/tag/v1.3.0
+- https://github.com/bluesky-social/diderot/blob/main/README.md`
+	refs := ParseReferences(input, nil)
+	require.Len(t, refs, 3)
+	require.Equal(t, ReferenceGitHubItem, refs[0].Kind)
+	require.Equal(t, ReferenceSupporting, refs[0].Role)
+	require.Equal(t, "bluesky-social/diderot/pull/68", refs[0].Value)
+	require.Equal(t, ReferenceGitHubItem, refs[1].Kind)
+	require.Equal(t, "bluesky-social/diderot/issues/42", refs[1].Value)
+	require.Equal(t, ReferenceGitHubItem, refs[2].Kind)
+	require.Equal(t, "bluesky-social/diderot/discussions/7", refs[2].Value)
+}

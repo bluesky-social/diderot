@@ -216,7 +216,9 @@ func TestSanitizeSlackMarkdownHandlesMixedCaseBroadcasts(t *testing.T) {
 // itself stays fast.
 func TestSanitizeSlackMarkdownIsLinearOnLongRuns(t *testing.T) {
 	const n = 1 << 20 // 1 MiB
-	const budget = 500 * time.Millisecond
+	// Under -race with 65 packages running in parallel on shared CI runners,
+	// a linear pass over 1 MiB can take ~600ms; quadratic takes minutes.
+	const budget = 2 * time.Second
 	cases := []struct {
 		name string
 		in   string

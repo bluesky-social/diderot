@@ -1,8 +1,8 @@
 # Diderot
 
 Diderot answers questions about what your organization has written down. It
-ingests Slack, Discord, coding-agent sessions, Notion, Linear, Zendesk, and
-folders of Markdown files into one Postgres event log, embeds everything into
+ingests Slack, Discord, coding-agent sessions, Notion, Linear, GitHub
+(PRs, issues, and discussions), Zendesk, and folders of Markdown files into one Postgres event log, embeds everything into
 Qdrant, and runs an agent that searches that corpus and answers with citations:
 in Slack, in Discord, over the HTTP API, and as an MCP server for your own
 agents and tools. You run one server and administer it in the browser at

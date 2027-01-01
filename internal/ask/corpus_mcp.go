@@ -102,9 +102,10 @@ type CorpusAskRunnerProvider func() CorpusAskLease
 const mcpRetrieveToolDescription = retrieveToolDescription + `
 
 An exact handle in the question is read directly, as well as searched for: a Slack message link, a Notion page URL, a
-Linear issue URL, an issue key such as ENG-123 for a Linear team the corpus indexes, a session UUID, 'event_id: N',
-'chunk_id: N', or a Zendesk ticket or article URL. Each comes back under 'references', ahead of the hits, with the handle as written, its
-kind, event_id, source, url when it has one, content, and truncated when the content was cut to fit. If any handle
+GitHub pull request/issue/discussion URL, a Linear issue URL, an issue key such as ENG-123 for a Linear team the corpus indexes, a session UUID, 'event_id: N', 'chunk_id: N', or a
+Zendesk ticket or article URL. Resolved handles come back under 'references', ahead of the hits, with the handle as written, its
+kind, event_id, source, url when it has one, content, and truncated when the content was cut to fit. Notion and GitHub URLs
+are best-effort: if unreadable or not indexed, they are omitted and search continues. If a required handle
 cannot be read for this caller, the whole call fails with "` + ReferenceUnavailableText + `" and returns no hits; ask
 again without that handle to search by topic.`
 

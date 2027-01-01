@@ -1568,6 +1568,27 @@ func (s *DBSink) SlackEventContent(ctx context.Context, eventID int64) (source, 
 	return source, url, body, nil
 }
 
+// GitHubEventID resolves a canonical GitHub external_id
+// ("owner/repo/pull/123", "owner/repo/issues/456", or
+// "owner/repo/discussions/789") to its live events row ID.
+func (s *DBSink) GitHubEventID(ctx context.Context, externalID string) (int64, error) {
+	var id int64
+	err := s.pool.QueryRow(ctx, `
+		SELECT id
+		  FROM events
+		 WHERE source = 'github'
+		   AND external_id = $1
+		   AND deleted = false
+	`, strings.ToLower(strings.TrimSpace(externalID))).Scan(&id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return 0, ErrEventNotFound
+	}
+	if err != nil {
+		return 0, fmt.Errorf("events: github reference lookup: %w", err)
+	}
+	return id, nil
+}
+
 // NotionEventID resolves a canonical hyphenated Notion page UUID to its live
 // events row ID. Deleted pages return ErrEventNotFound.
 func (s *DBSink) NotionEventID(ctx context.Context, pageID string) (int64, error) {

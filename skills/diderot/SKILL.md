@@ -97,7 +97,7 @@ Omit `sources` when unsure; agreement across sources is worth having.
   `chunk`). A hit with `content_kind` holds text extracted from an attachment
   or an image caption: attribute it to the file, not to the person who shared
   it, and don't treat `document_completeness: partial` as the whole file.
-- Explicit handles in the question (Slack message permalinks, Notion page URLs, Linear URLs,
+- Explicit handles in the question (Slack message permalinks, Notion page URLs, GitHub PR/issue/discussion URLs, Linear URLs,
   keys like `ENG-123` for indexed Linear teams, session UUIDs, `event_id: N`,
   `chunk_id: N`, Zendesk URLs) are read exactly and come back under `references`, ahead of
   the hits, each capped at 64 KiB (`truncated: true`). Pass a pasted handle to
