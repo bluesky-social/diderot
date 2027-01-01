@@ -26,10 +26,11 @@ const (
 
 // ClientConfig configures a GitHub GraphQL/REST API client.
 type ClientConfig struct {
-	BaseURL string
-	Token   string
-	HTTP    *http.Client
-	Limiter *ratelimit.Bucket
+	BaseURL       string
+	Token         string
+	TokenProvider tokenProvider
+	HTTP          *http.Client
+	Limiter       *ratelimit.Bucket
 }
 
 // Client talks to GitHub's GraphQL v4 and REST v3 APIs with rate limiting,
@@ -37,12 +38,12 @@ type ClientConfig struct {
 type Client struct {
 	restBaseURL string
 	graphqlURL  string
-	token       string
+	tokens      tokenProvider
 	http        *http.Client
 	limiter     *ratelimit.Bucket
 }
 
-// NewClient builds a GitHub Client.
+// NewClient builds a GitHub Client using a static token or custom TokenProvider.
 func NewClient(cfg ClientConfig) *Client {
 	base := strings.TrimRight(strings.TrimSpace(cfg.BaseURL), "/")
 	if base == "" {
@@ -62,13 +63,50 @@ func NewClient(cfg ClientConfig) *Client {
 		// clear of GitHub's secondary rate limits while syncing rapidly.
 		lim = ratelimit.New(2, 5)
 	}
+	tp := cfg.TokenProvider
+	if tp == nil {
+		tp = staticTokenSource{token: cfg.Token}
+	}
 	return &Client{
 		restBaseURL: base,
 		graphqlURL:  graphqlURL,
-		token:       cfg.Token,
+		tokens:      tp,
 		http:        hc,
 		limiter:     lim,
 	}
+}
+
+// NewClientWithApp builds a GitHub Client that authenticates as a GitHub App
+// installation by signing short-lived RS256 JWTs and caching 1-hour
+// installation access tokens.
+func NewClientWithApp(cfg ClientConfig, appID, installationID, privateKeyPEM string) (*Client, error) {
+	base := strings.TrimRight(strings.TrimSpace(cfg.BaseURL), "/")
+	if base == "" {
+		base = defaultAPIBaseURL
+	}
+	hc := cfg.HTTP
+	if hc == nil {
+		hc = safehttp.NewClient(safehttp.Options{
+			Timeout:        30 * time.Second,
+			FailOnRedirect: true,
+		})
+	}
+	appTokens, err := newAppTokenSource(base, appID, installationID, privateKeyPEM, hc)
+	if err != nil {
+		return nil, err
+	}
+	cfg.BaseURL = base
+	cfg.HTTP = hc
+	cfg.TokenProvider = appTokens
+	return NewClient(cfg), nil
+}
+
+// AuthMode describes the client's authentication method for pre-flight status.
+func (c *Client) AuthMode() string {
+	if c.tokens == nil {
+		return "unknown"
+	}
+	return c.tokens.AuthMode()
 }
 
 func deriveGraphQLURL(restBase string) string {
@@ -325,12 +363,15 @@ query($owner: String!, $name: String!, $first: Int!, $after: String) {
           }
         }
         reviews(first: 30, states: [APPROVED, CHANGES_REQUESTED, COMMENTED, DISMISSED]) {
+          pageInfo { hasNextPage endCursor }
           nodes {
+            id
             state
             body
             submittedAt
             author { __typename login ... on User { name email } }
             comments(first: 30) {
+              pageInfo { hasNextPage endCursor }
               nodes {
                 body
                 path
@@ -344,6 +385,18 @@ query($owner: String!, $name: String!, $first: Int!, $after: String) {
     }
   }
 }`
+
+type graphqlReviewNode struct {
+	ID          string    `json:"id"`
+	State       string    `json:"state"`
+	Body        string    `json:"body"`
+	SubmittedAt time.Time `json:"submittedAt"`
+	Author      *Actor    `json:"author"`
+	Comments    struct {
+		PageInfo pageInfo  `json:"pageInfo"`
+		Nodes    []Comment `json:"nodes"`
+	} `json:"comments"`
+}
 
 // FetchPullRequests fetches one page of pull requests ordered by updatedAt DESC.
 func (c *Client) FetchPullRequests(ctx context.Context, owner, name, after string) ([]PullRequest, string, bool, error) {
@@ -381,15 +434,8 @@ func (c *Client) FetchPullRequests(ctx context.Context, owner, name, after strin
 						Nodes    []Comment `json:"nodes"`
 					} `json:"comments"`
 					Reviews struct {
-						Nodes []struct {
-							State       string    `json:"state"`
-							Body        string    `json:"body"`
-							SubmittedAt time.Time `json:"submittedAt"`
-							Author      *Actor    `json:"author"`
-							Comments    struct {
-								Nodes []Comment `json:"nodes"`
-							} `json:"comments"`
-						} `json:"nodes"`
+						PageInfo pageInfo            `json:"pageInfo"`
+						Nodes    []graphqlReviewNode `json:"nodes"`
 					} `json:"reviews"`
 				} `json:"nodes"`
 			} `json:"pullRequests"`
@@ -426,13 +472,18 @@ func (c *Client) FetchPullRequests(ctx context.Context, owner, name, after strin
 			}
 		}
 		for _, rv := range n.Reviews.Nodes {
-			pr.Reviews = append(pr.Reviews, Review{
-				Author:      rv.Author,
-				State:       rv.State,
-				Body:        rv.Body,
-				SubmittedAt: rv.SubmittedAt,
-				Comments:    rv.Comments.Nodes,
-			})
+			review, err := c.materializeReview(ctx, rv)
+			if err != nil {
+				return nil, "", false, err
+			}
+			pr.Reviews = append(pr.Reviews, review)
+		}
+		if n.Reviews.PageInfo.HasNextPage && n.Reviews.PageInfo.EndCursor != "" {
+			more, err := c.fetchMorePRReviews(ctx, owner, name, n.Number, n.Reviews.PageInfo.EndCursor)
+			if err != nil {
+				return nil, "", false, err
+			}
+			pr.Reviews = append(pr.Reviews, more...)
 		}
 		if n.Comments.PageInfo.HasNextPage && n.Comments.PageInfo.EndCursor != "" {
 			more, err := c.fetchMorePRComments(ctx, owner, name, n.Number, n.Comments.PageInfo.EndCursor)
@@ -585,10 +636,12 @@ query($owner: String!, $name: String!, $first: Int!, $after: String) {
         comments(first: 50) {
           pageInfo { hasNextPage endCursor }
           nodes {
+            id
             body
             createdAt
             author { __typename login ... on User { name email } }
             replies(first: 20) {
+              pageInfo { hasNextPage endCursor }
               nodes {
                 body
                 createdAt
@@ -601,6 +654,17 @@ query($owner: String!, $name: String!, $first: Int!, $after: String) {
     }
   }
 }`
+
+type graphqlDiscussionCommentNode struct {
+	ID        string    `json:"id"`
+	Body      string    `json:"body"`
+	CreatedAt time.Time `json:"createdAt"`
+	Author    *Actor    `json:"author"`
+	Replies   struct {
+		PageInfo pageInfo  `json:"pageInfo"`
+		Nodes    []Comment `json:"nodes"`
+	} `json:"replies"`
+}
 
 // FetchDiscussions fetches one page of Discussions ordered by updatedAt DESC.
 func (c *Client) FetchDiscussions(ctx context.Context, owner, name, after string) ([]Discussion, string, bool, error) {
@@ -626,15 +690,8 @@ func (c *Client) FetchDiscussions(ctx context.Context, owner, name, after string
 					Author   *Actor   `json:"author"`
 					Answer   *Comment `json:"answer"`
 					Comments struct {
-						PageInfo pageInfo `json:"pageInfo"`
-						Nodes    []struct {
-							Body      string    `json:"body"`
-							CreatedAt time.Time `json:"createdAt"`
-							Author    *Actor    `json:"author"`
-							Replies   struct {
-								Nodes []Comment `json:"nodes"`
-							} `json:"replies"`
-						} `json:"nodes"`
+						PageInfo pageInfo                       `json:"pageInfo"`
+						Nodes    []graphqlDiscussionCommentNode `json:"nodes"`
 					} `json:"comments"`
 				} `json:"nodes"`
 			} `json:"discussions"`
@@ -664,10 +721,11 @@ func (c *Client) FetchDiscussions(ctx context.Context, owner, name, after string
 			d.Category = n.Category.Name
 		}
 		for _, cm := range n.Comments.Nodes {
-			d.Comments = append(d.Comments, DiscussionComment{
-				Comment: Comment{Author: cm.Author, Body: cm.Body, CreatedAt: cm.CreatedAt},
-				Replies: cm.Replies.Nodes,
-			})
+			dc, err := c.materializeDiscussionComment(ctx, cm)
+			if err != nil {
+				return nil, "", false, err
+			}
+			d.Comments = append(d.Comments, dc)
 		}
 		if n.Comments.PageInfo.HasNextPage && n.Comments.PageInfo.EndCursor != "" {
 			more, err := c.fetchMoreDiscussionComments(ctx, owner, name, n.Number, n.Comments.PageInfo.EndCursor)
@@ -772,6 +830,126 @@ func (c *Client) fetchMoreIssueComments(ctx context.Context, owner, name string,
 	return out, nil
 }
 
+const morePRReviewsQuery = `
+query($owner: String!, $name: String!, $number: Int!, $after: String!) {
+  repository(owner: $owner, name: $name) {
+    pullRequest(number: $number) {
+      reviews(first: 50, after: $after, states: [APPROVED, CHANGES_REQUESTED, COMMENTED, DISMISSED]) {
+        pageInfo { hasNextPage endCursor }
+        nodes {
+          id
+          state
+          body
+          submittedAt
+          author { __typename login ... on User { name email } }
+          comments(first: 30) {
+            pageInfo { hasNextPage endCursor }
+            nodes { body path createdAt author { __typename login ... on User { name email } } }
+          }
+        }
+      }
+    }
+  }
+}`
+
+const morePRReviewCommentsQuery = `
+query($reviewID: ID!, $after: String!) {
+  node(id: $reviewID) {
+    ... on PullRequestReview {
+      comments(first: 50, after: $after) {
+        pageInfo { hasNextPage endCursor }
+        nodes { body path createdAt author { __typename login ... on User { name email } } }
+      }
+    }
+  }
+}`
+
+func (c *Client) materializeReview(ctx context.Context, rv graphqlReviewNode) (Review, error) {
+	review := Review{
+		Author:      rv.Author,
+		State:       rv.State,
+		Body:        rv.Body,
+		SubmittedAt: rv.SubmittedAt,
+		Comments:    rv.Comments.Nodes,
+	}
+	if rv.ID != "" && rv.Comments.PageInfo.HasNextPage && rv.Comments.PageInfo.EndCursor != "" {
+		more, err := c.fetchMorePRReviewComments(ctx, rv.ID, rv.Comments.PageInfo.EndCursor)
+		if err != nil {
+			return Review{}, err
+		}
+		review.Comments = append(review.Comments, more...)
+	}
+	return review, nil
+}
+
+func (c *Client) fetchMorePRReviews(ctx context.Context, owner, name string, number int, after string) ([]Review, error) {
+	var out []Review
+	cursor := after
+	for page := 0; page < maxCommentPages; page++ {
+		var data struct {
+			Repository *struct {
+				PullRequest *struct {
+					Reviews struct {
+						PageInfo pageInfo            `json:"pageInfo"`
+						Nodes    []graphqlReviewNode `json:"nodes"`
+					} `json:"reviews"`
+				} `json:"pullRequest"`
+			} `json:"repository"`
+		}
+		if err := c.graphql(ctx, morePRReviewsQuery, map[string]any{
+			"owner": owner, "name": name, "number": number, "after": cursor,
+		}, &data); err != nil {
+			return nil, err
+		}
+		if data.Repository == nil || data.Repository.PullRequest == nil {
+			return out, nil
+		}
+		conn := data.Repository.PullRequest.Reviews
+		for _, rv := range conn.Nodes {
+			review, err := c.materializeReview(ctx, rv)
+			if err != nil {
+				return nil, err
+			}
+			out = append(out, review)
+		}
+		if !conn.PageInfo.HasNextPage || conn.PageInfo.EndCursor == "" || conn.PageInfo.EndCursor == cursor {
+			break
+		}
+		cursor = conn.PageInfo.EndCursor
+	}
+	return out, nil
+}
+
+func (c *Client) fetchMorePRReviewComments(ctx context.Context, reviewID, after string) ([]Comment, error) {
+	var out []Comment
+	cursor := after
+	for page := 0; page < maxCommentPages; page++ {
+		var data struct {
+			Node *struct {
+				Comments struct {
+					PageInfo pageInfo  `json:"pageInfo"`
+					Nodes    []Comment `json:"nodes"`
+				} `json:"comments"`
+			} `json:"node"`
+		}
+		if err := c.graphql(ctx, morePRReviewCommentsQuery, map[string]any{
+			"reviewID": reviewID, "after": cursor,
+		}, &data); err != nil {
+			return nil, err
+		}
+		if data.Node == nil {
+			return out, nil
+		}
+		conn := data.Node.Comments
+		out = append(out, conn.Nodes...)
+		if !conn.PageInfo.HasNextPage || conn.PageInfo.EndCursor == "" || conn.PageInfo.EndCursor == cursor {
+			break
+		}
+		cursor = conn.PageInfo.EndCursor
+	}
+	return out, nil
+}
+
 const moreDiscussionCommentsQuery = `
 query($owner: String!, $name: String!, $number: Int!, $after: String!) {
   repository(owner: $owner, name: $name) {
@@ -779,13 +957,73 @@ query($owner: String!, $name: String!, $number: Int!, $after: String!) {
       comments(first: 100, after: $after) {
         pageInfo { hasNextPage endCursor }
         nodes {
-          body createdAt author { __typename login ... on User { name email } }
-          replies(first: 20) { nodes { body createdAt author { __typename login ... on User { name email } } } }
+          id body createdAt author { __typename login ... on User { name email } }
+          replies(first: 20) {
+            pageInfo { hasNextPage endCursor }
+            nodes { body createdAt author { __typename login ... on User { name email } } }
+          }
         }
       }
     }
   }
 }`
+
+const moreDiscussionRepliesQuery = `
+query($commentID: ID!, $after: String!) {
+  node(id: $commentID) {
+    ... on DiscussionComment {
+      replies(first: 50, after: $after) {
+        pageInfo { hasNextPage endCursor }
+        nodes { body createdAt author { __typename login ... on User { name email } } }
+      }
+    }
+  }
+}`
+
+func (c *Client) materializeDiscussionComment(ctx context.Context, cm graphqlDiscussionCommentNode) (DiscussionComment, error) {
+	dc := DiscussionComment{
+		Comment: Comment{Author: cm.Author, Body: cm.Body, CreatedAt: cm.CreatedAt},
+		Replies: cm.Replies.Nodes,
+	}
+	if cm.ID != "" && cm.Replies.PageInfo.HasNextPage && cm.Replies.PageInfo.EndCursor != "" {
+		more, err := c.fetchMoreDiscussionReplies(ctx, cm.ID, cm.Replies.PageInfo.EndCursor)
+		if err != nil {
+			return DiscussionComment{}, err
+		}
+		dc.Replies = append(dc.Replies, more...)
+	}
+	return dc, nil
+}
+
+func (c *Client) fetchMoreDiscussionReplies(ctx context.Context, commentID, after string) ([]Comment, error) {
+	var out []Comment
+	cursor := after
+	for page := 0; page < maxCommentPages; page++ {
+		var data struct {
+			Node *struct {
+				Replies struct {
+					PageInfo pageInfo  `json:"pageInfo"`
+					Nodes    []Comment `json:"nodes"`
+				} `json:"replies"`
+			} `json:"node"`
+		}
+		if err := c.graphql(ctx, moreDiscussionRepliesQuery, map[string]any{
+			"commentID": commentID, "after": cursor,
+		}, &data); err != nil {
+			return nil, err
+		}
+		if data.Node == nil {
+			return out, nil
+		}
+		conn := data.Node.Replies
+		out = append(out, conn.Nodes...)
+		if !conn.PageInfo.HasNextPage || conn.PageInfo.EndCursor == "" || conn.PageInfo.EndCursor == cursor {
+			break
+		}
+		cursor = conn.PageInfo.EndCursor
+	}
+	return out, nil
+}
 
 func (c *Client) fetchMoreDiscussionComments(ctx context.Context, owner, name string, number int, after string) ([]DiscussionComment, error) {
 	var out []DiscussionComment
@@ -795,15 +1033,8 @@ func (c *Client) fetchMoreDiscussionComments(ctx context.Context, owner, name st
 			Repository *struct {
 				Discussion *struct {
 					Comments struct {
-						PageInfo pageInfo `json:"pageInfo"`
-						Nodes    []struct {
-							Body      string    `json:"body"`
-							CreatedAt time.Time `json:"createdAt"`
-							Author    *Actor    `json:"author"`
-							Replies   struct {
-								Nodes []Comment `json:"nodes"`
-							} `json:"replies"`
-						} `json:"nodes"`
+						PageInfo pageInfo                       `json:"pageInfo"`
+						Nodes    []graphqlDiscussionCommentNode `json:"nodes"`
 					} `json:"comments"`
 				} `json:"discussion"`
 			} `json:"repository"`
@@ -818,10 +1049,11 @@ func (c *Client) fetchMoreDiscussionComments(ctx context.Context, owner, name st
 		}
 		conn := data.Repository.Discussion.Comments
 		for _, cm := range conn.Nodes {
-			out = append(out, DiscussionComment{
-				Comment: Comment{Author: cm.Author, Body: cm.Body, CreatedAt: cm.CreatedAt},
-				Replies: cm.Replies.Nodes,
-			})
+			dc, err := c.materializeDiscussionComment(ctx, cm)
+			if err != nil {
+				return nil, err
+			}
+			out = append(out, dc)
 		}
 		if !conn.PageInfo.HasNextPage || conn.PageInfo.EndCursor == "" || conn.PageInfo.EndCursor == cursor {
 			break
@@ -874,7 +1106,6 @@ func (c *Client) graphql(ctx context.Context, query string, variables map[string
 }
 
 func (c *Client) do(ctx context.Context, req *http.Request) ([]byte, error) {
-	req.Header.Set("Authorization", "Bearer "+c.token)
 	req.Header.Set("Accept", "application/vnd.github+json")
 	req.Header.Set("User-Agent", "diderot-github-connector")
 
@@ -887,11 +1118,17 @@ func (c *Client) do(ctx context.Context, req *http.Request) ([]byte, error) {
 		}
 	}
 
+	refreshedAuth := false
 	for attempt := 0; attempt <= maxRetries; attempt++ {
+		tok, err := c.tokens.Token(ctx)
+		if err != nil {
+			return nil, err
+		}
 		if err := c.limiter.Wait(ctx); err != nil {
 			return nil, err
 		}
 		attemptReq := req.Clone(ctx)
+		attemptReq.Header.Set("Authorization", "Bearer "+tok)
 		if bodyBytes != nil {
 			attemptReq.Body = io.NopCloser(bytes.NewReader(bodyBytes))
 		}
@@ -910,9 +1147,19 @@ func (c *Client) do(ctx context.Context, req *http.Request) ([]byte, error) {
 		if resp.StatusCode >= 200 && resp.StatusCode < 300 {
 			return data, nil
 		}
-		if (resp.StatusCode == http.StatusTooManyRequests ||
-			(resp.StatusCode == http.StatusForbidden && resp.Header.Get("X-RateLimit-Remaining") == "0") ||
-			resp.StatusCode >= 500) && attempt < maxRetries {
+		// If a cached GitHub App installation token was rejected (clock skew or
+		// early revocation), invalidate it and re-mint once without consuming a
+		// rate-limit retry slot.
+		if resp.StatusCode == http.StatusUnauthorized && !refreshedAuth && c.tokens.Invalidate(tok) {
+			refreshedAuth = true
+			attempt--
+			continue
+		}
+		// Retry 429, 5xx, primary 403 rate limits (X-RateLimit-Remaining: 0),
+		// and secondary 403 rate limits (403 carrying Retry-After).
+		isRateLimited403 := resp.StatusCode == http.StatusForbidden &&
+			(resp.Header.Get("X-RateLimit-Remaining") == "0" || strings.TrimSpace(resp.Header.Get("Retry-After")) != "")
+		if (resp.StatusCode == http.StatusTooManyRequests || isRateLimited403 || resp.StatusCode >= 500) && attempt < maxRetries {
 			delay := retryDelay(resp.Header, attempt)
 			c.limiter.PauseUntil(time.Now().Add(delay))
 			if err := sleepCtx(ctx, delay); err != nil {
