@@ -152,8 +152,11 @@ func (a *appTokenSource) Token(ctx context.Context) (string, error) {
 }
 
 // parseRSAPrivateKeyPEM decodes a PKCS#1 ("RSA PRIVATE KEY", GitHub's default
-// download format) or PKCS#8 ("PRIVATE KEY") RSA private key PEM. Literal
-// "\n" escape sequences are expanded so single-line env/secret values work.
+// download format) or PKCS#8 ("PRIVATE KEY") RSA private key PEM. It accepts:
+//   - standard multiline PEM,
+//   - single-line env/secret values with literal "\n" escapes, and
+//   - PEM pasted into a single-line <input type="password"> where the browser
+//     stripped newlines or replaced them with spaces.
 func parseRSAPrivateKeyPEM(raw string) (*rsa.PrivateKey, error) {
 	normalized := strings.TrimSpace(raw)
 	if normalized == "" {
@@ -163,6 +166,11 @@ func parseRSAPrivateKeyPEM(raw string) (*rsa.PrivateKey, error) {
 		normalized = strings.ReplaceAll(normalized, `\n`, "\n")
 	}
 	block, _ := pem.Decode([]byte(normalized))
+	if block == nil {
+		if der, ok := decodeFlattenedPEM(normalized); ok {
+			block = &pem.Block{Bytes: der}
+		}
+	}
 	if block == nil {
 		return nil, errors.New("github app: private key is not valid PEM")
 	}
@@ -178,6 +186,38 @@ func parseRSAPrivateKeyPEM(raw string) (*rsa.PrivateKey, error) {
 		return nil, errors.New("github app: private key must be RSA")
 	}
 	return rsaKey, nil
+}
+
+// decodeFlattenedPEM extracts DER bytes when a PEM block had its newlines
+// stripped or turned into spaces (for example by a browser <input type="password">).
+func decodeFlattenedPEM(s string) ([]byte, bool) {
+	beginStart := strings.Index(s, "-----BEGIN ")
+	if beginStart < 0 {
+		return nil, false
+	}
+	beginEndRel := strings.Index(s[beginStart+len("-----BEGIN "):], "-----")
+	if beginEndRel < 0 {
+		return nil, false
+	}
+	bodyStart := beginStart + len("-----BEGIN ") + beginEndRel + len("-----")
+	endStartRel := strings.Index(s[bodyStart:], "-----END ")
+	if endStartRel < 0 {
+		return nil, false
+	}
+	b64 := strings.Map(func(r rune) rune {
+		if r == ' ' || r == '\t' || r == '\r' || r == '\n' {
+			return -1
+		}
+		return r
+	}, s[bodyStart:bodyStart+endStartRel])
+	if b64 == "" {
+		return nil, false
+	}
+	der, err := base64.StdEncoding.DecodeString(b64)
+	if err != nil {
+		return nil, false
+	}
+	return der, true
 }
 
 // signGitHubAppJWT signs an RS256 JWT for GitHub App authentication using the

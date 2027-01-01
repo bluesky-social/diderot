@@ -99,6 +99,18 @@ func TestParseRSAPrivateKeyPEMFormats(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, k3)
 
+	// Newline-stripped PEM (e.g. pasted into browser <input type="password">)
+	stripped := strings.ReplaceAll(pkcs1PEM, "\n", "")
+	k4, err := parseRSAPrivateKeyPEM(stripped)
+	require.NoError(t, err)
+	require.NotNil(t, k4)
+
+	// Space-joined PKCS#8 PEM (browsers/clipboards that replace newlines with spaces)
+	spaceJoined := strings.ReplaceAll(strings.TrimSpace(pkcs8PEM), "\n", " ")
+	k5, err := parseRSAPrivateKeyPEM(spaceJoined)
+	require.NoError(t, err)
+	require.NotNil(t, k5)
+
 	// Invalid PEM rejected cleanly
 	_, err = parseRSAPrivateKeyPEM("not-a-pem")
 	require.Error(t, err)
