@@ -25,15 +25,16 @@ type syncState struct {
 }
 
 type repoState struct {
-	IsPrivate             bool      `json:"is_private"`
-	PRWatermark           time.Time `json:"pr_watermark,omitempty"`
-	IssueWatermark        time.Time `json:"issue_watermark,omitempty"`
-	DiscussionWatermark   time.Time `json:"discussion_watermark,omitempty"`
-	PRsIndexed            int64     `json:"prs_indexed"`
-	IssuesIndexed         int64     `json:"issues_indexed"`
-	DiscussionsIndexed    int64     `json:"discussions_indexed"`
-	LastSyncedAt          time.Time `json:"last_synced_at,omitempty"`
-	LastError             string    `json:"last_error,omitempty"`
+	IsPrivate           bool      `json:"is_private"`
+	VisibilityRecorded  bool      `json:"visibility_recorded,omitempty"`
+	PRWatermark         time.Time `json:"pr_watermark,omitempty"`
+	IssueWatermark      time.Time `json:"issue_watermark,omitempty"`
+	DiscussionWatermark time.Time `json:"discussion_watermark,omitempty"`
+	PRsIndexed          int64     `json:"prs_indexed"`
+	IssuesIndexed       int64     `json:"issues_indexed"`
+	DiscussionsIndexed  int64     `json:"discussions_indexed"`
+	LastSyncedAt        time.Time `json:"last_synced_at,omitempty"`
+	LastError           string    `json:"last_error,omitempty"`
 }
 
 type backfillRequest struct {
@@ -58,14 +59,17 @@ func syncPass(ctx context.Context, deps source.Deps, cli *Client, cfg syncConfig
 		state.Repos = make(map[string]repoState)
 	}
 
-	// Consume any pending backfill request by clearing the target watermark(s).
+	// Apply any pending backfill request by clearing the target watermark(s)
+	// in memory; clear the durable backfill_request only after the pass saves
+	// state cleanly so a mid-pass restart never loses the request.
 	var bf backfillRequest
 	hasBF, err := deps.State.Get(ctx, backfillRequestKey, &bf)
 	if err != nil {
 		return fmt.Errorf("github: load backfill request: %w", err)
 	}
+	pendingBackfill := hasBF && !bf.RequestedAt.IsZero()
 	effectiveLookback := cfg.LookbackDays
-	if hasBF && !bf.RequestedAt.IsZero() {
+	if pendingBackfill {
 		if bf.LookbackDays > 0 {
 			effectiveLookback = bf.LookbackDays
 		}
@@ -76,9 +80,6 @@ func syncPass(ctx context.Context, deps source.Deps, cli *Client, cfg syncConfig
 				rs.DiscussionWatermark = time.Time{}
 				state.Repos[slug] = rs
 			}
-		}
-		if err := deps.State.Set(ctx, backfillRequestKey, backfillRequest{}); err != nil {
-			return fmt.Errorf("github: clear backfill request: %w", err)
 		}
 	}
 
@@ -115,9 +116,10 @@ func syncPass(ctx context.Context, deps source.Deps, cli *Client, cfg syncConfig
 			continue
 		}
 
-		// If repository visibility flipped public <-> private, rescope existing
-		// events cleanly before syncing new items.
-		if !rs.LastSyncedAt.IsZero() && rs.IsPrivate != info.IsPrivate {
+		// Always rescope existing events whenever repository visibility changed
+		// (or has not yet been recorded cleanly), even if a prior sync had a
+		// partial stream error. Rescope is a no-op when no rows match.
+		if !rs.VisibilityRecorded || rs.IsPrivate != info.IsPrivate {
 			if _, rescopeErr := deps.Sink.Rescope(ctx, ConnectorName, slug+"/", scopeForRepo(info.IsPrivate)); rescopeErr != nil {
 				rs.LastError = rescopeErr.Error()
 				state.Repos[slug] = rs
@@ -126,6 +128,7 @@ func syncPass(ctx context.Context, deps source.Deps, cli *Client, cfg syncConfig
 				}
 				continue
 			}
+			rs.VisibilityRecorded = true
 		}
 		rs.IsPrivate = info.IsPrivate
 		rs.LastError = ""
@@ -134,11 +137,11 @@ func syncPass(ctx context.Context, deps source.Deps, cli *Client, cfg syncConfig
 
 		// 1. Pull Requests
 		prSince := streamCutoff(rs.PRWatermark, defaultCutoff)
-		prMax, prWritten, prErr := syncPRs(ctx, deps, cli, slug, owner, name, info.IsPrivate, prSince, cfg.Filter)
+		prMax, prWritten, prTruncated, prErr := syncPRs(ctx, deps, cli, slug, owner, name, info.IsPrivate, prSince, cfg.Filter)
 		if prErr != nil {
 			repoErrs = append(repoErrs, fmt.Errorf("prs: %w", prErr))
 		} else {
-			if prMax.After(rs.PRWatermark) {
+			if !prTruncated && prMax.After(rs.PRWatermark) {
 				rs.PRWatermark = prMax
 			}
 			rs.PRsIndexed += prWritten
@@ -146,11 +149,11 @@ func syncPass(ctx context.Context, deps source.Deps, cli *Client, cfg syncConfig
 
 		// 2. Issues
 		issSince := streamCutoff(rs.IssueWatermark, defaultCutoff)
-		issMax, issWritten, issErr := syncIssues(ctx, deps, cli, slug, owner, name, info.IsPrivate, issSince, cfg.Filter)
+		issMax, issWritten, issTruncated, issErr := syncIssues(ctx, deps, cli, slug, owner, name, info.IsPrivate, issSince, cfg.Filter)
 		if issErr != nil {
 			repoErrs = append(repoErrs, fmt.Errorf("issues: %w", issErr))
 		} else {
-			if issMax.After(rs.IssueWatermark) {
+			if !issTruncated && issMax.After(rs.IssueWatermark) {
 				rs.IssueWatermark = issMax
 			}
 			rs.IssuesIndexed += issWritten
@@ -159,11 +162,11 @@ func syncPass(ctx context.Context, deps source.Deps, cli *Client, cfg syncConfig
 		// 3. Discussions (only when enabled in settings AND enabled on the repo)
 		if cfg.IncludeDiscussions && info.HasDiscussionsEnabled {
 			discSince := streamCutoff(rs.DiscussionWatermark, defaultCutoff)
-			discMax, discWritten, discErr := syncDiscussions(ctx, deps, cli, slug, owner, name, info.IsPrivate, discSince, cfg.Filter)
+			discMax, discWritten, discTruncated, discErr := syncDiscussions(ctx, deps, cli, slug, owner, name, info.IsPrivate, discSince, cfg.Filter)
 			if discErr != nil {
 				repoErrs = append(repoErrs, fmt.Errorf("discussions: %w", discErr))
 			} else {
-				if discMax.After(rs.DiscussionWatermark) {
+				if !discTruncated && discMax.After(rs.DiscussionWatermark) {
 					rs.DiscussionWatermark = discMax
 				}
 				rs.DiscussionsIndexed += discWritten
@@ -191,6 +194,11 @@ func syncPass(ctx context.Context, deps source.Deps, cli *Client, cfg syncConfig
 	if setErr := deps.State.Set(ctx, syncStateKey, state); setErr != nil {
 		return errors.Join(firstErr, fmt.Errorf("github: save state: %w", setErr))
 	}
+	if pendingBackfill && firstErr == nil {
+		if clrErr := deps.State.Set(ctx, backfillRequestKey, backfillRequest{}); clrErr != nil {
+			return fmt.Errorf("github: clear backfill request: %w", clrErr)
+		}
+	}
 	return firstErr
 }
 
@@ -209,12 +217,12 @@ func syncPRs(
 	isPrivate bool,
 	since time.Time,
 	filter filterOptions,
-) (maxUpdated time.Time, written int64, err error) {
+) (maxUpdated time.Time, written int64, truncated bool, err error) {
 	cursor := ""
 	for page := 0; page < maxPagesPerStream; page++ {
 		prs, nextCursor, hasNext, fetchErr := cli.FetchPullRequests(ctx, owner, name, cursor)
 		if fetchErr != nil {
-			return time.Time{}, written, fetchErr
+			return time.Time{}, written, false, fetchErr
 		}
 		stop := false
 		for _, pr := range prs {
@@ -231,18 +239,18 @@ func syncPRs(
 			}
 			res, upErr := deps.Sink.Upsert(ctx, ev)
 			if upErr != nil {
-				return time.Time{}, written, upErr
+				return time.Time{}, written, false, upErr
 			}
 			if !res.NoChange {
 				written++
 			}
 		}
 		if stop || !hasNext || nextCursor == "" {
-			break
+			return maxUpdated, written, false, nil
 		}
 		cursor = nextCursor
 	}
-	return maxUpdated, written, nil
+	return maxUpdated, written, true, nil
 }
 
 func syncIssues(
@@ -253,12 +261,12 @@ func syncIssues(
 	isPrivate bool,
 	since time.Time,
 	filter filterOptions,
-) (maxUpdated time.Time, written int64, err error) {
+) (maxUpdated time.Time, written int64, truncated bool, err error) {
 	cursor := ""
 	for page := 0; page < maxPagesPerStream; page++ {
 		issues, nextCursor, hasNext, fetchErr := cli.FetchIssues(ctx, owner, name, cursor)
 		if fetchErr != nil {
-			return time.Time{}, written, fetchErr
+			return time.Time{}, written, false, fetchErr
 		}
 		stop := false
 		for _, iss := range issues {
@@ -275,18 +283,18 @@ func syncIssues(
 			}
 			res, upErr := deps.Sink.Upsert(ctx, ev)
 			if upErr != nil {
-				return time.Time{}, written, upErr
+				return time.Time{}, written, false, upErr
 			}
 			if !res.NoChange {
 				written++
 			}
 		}
 		if stop || !hasNext || nextCursor == "" {
-			break
+			return maxUpdated, written, false, nil
 		}
 		cursor = nextCursor
 	}
-	return maxUpdated, written, nil
+	return maxUpdated, written, true, nil
 }
 
 func syncDiscussions(
@@ -297,12 +305,12 @@ func syncDiscussions(
 	isPrivate bool,
 	since time.Time,
 	filter filterOptions,
-) (maxUpdated time.Time, written int64, err error) {
+) (maxUpdated time.Time, written int64, truncated bool, err error) {
 	cursor := ""
 	for page := 0; page < maxPagesPerStream; page++ {
 		discs, nextCursor, hasNext, fetchErr := cli.FetchDiscussions(ctx, owner, name, cursor)
 		if fetchErr != nil {
-			return time.Time{}, written, fetchErr
+			return time.Time{}, written, false, fetchErr
 		}
 		stop := false
 		for _, d := range discs {
@@ -319,16 +327,16 @@ func syncDiscussions(
 			}
 			res, upErr := deps.Sink.Upsert(ctx, ev)
 			if upErr != nil {
-				return time.Time{}, written, upErr
+				return time.Time{}, written, false, upErr
 			}
 			if !res.NoChange {
 				written++
 			}
 		}
 		if stop || !hasNext || nextCursor == "" {
-			break
+			return maxUpdated, written, false, nil
 		}
 		cursor = nextCursor
 	}
-	return maxUpdated, written, nil
+	return maxUpdated, written, true, nil
 }
