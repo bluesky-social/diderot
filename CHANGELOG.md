@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.3.0](https://github.com/bluesky-social/diderot/compare/v1.2.4...v1.3.0) (2027-01-01)
+
+
+### Features
+
+* hybrid dense+lexical RRF retrieval, structure-aware chunking, and retrieve channel filter ([#68](https://github.com/bluesky-social/diderot/issues/68)) ([6a6a564](https://github.com/bluesky-social/diderot/commit/6a6a5649ecf9a1da354ef80d9ac6489d1ad9fd8e))
+
 ## [1.2.4](https://github.com/bluesky-social/diderot/compare/v1.2.3...v1.2.4) (2026-12-31)
 
 
