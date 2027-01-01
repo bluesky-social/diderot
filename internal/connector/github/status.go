@@ -26,14 +26,19 @@ func (Connector) Status(ctx context.Context, deps source.Deps) (settings.Status,
 	}
 
 	var totalPRs, totalIssues, totalDiscussions int64
+	var catchingUp []string
 	repos := make([]string, 0, len(state.Repos))
 	for slug, rs := range state.Repos {
 		repos = append(repos, slug)
 		totalPRs += rs.PRsIndexed
 		totalIssues += rs.IssuesIndexed
 		totalDiscussions += rs.DiscussionsIndexed
+		if rs.hasPendingResume(true) {
+			catchingUp = append(catchingUp, slug)
+		}
 	}
 	sort.Strings(repos)
+	sort.Strings(catchingUp)
 
 	rows := []settings.StatusRow{
 		{Label: "Last sync", Value: state.LastSyncAt.UTC().Format(time.RFC3339)},
@@ -41,6 +46,12 @@ func (Connector) Status(ctx context.Context, deps source.Deps) (settings.Status,
 		{Label: "Pull requests written", Value: fmt.Sprintf("%d", totalPRs)},
 		{Label: "Issues written", Value: fmt.Sprintf("%d", totalIssues)},
 		{Label: "Discussions written", Value: fmt.Sprintf("%d", totalDiscussions)},
+	}
+	if len(catchingUp) > 0 {
+		rows = append(rows, settings.StatusRow{
+			Label: "Catch-up in progress",
+			Value: fmt.Sprintf("%d (%s)", len(catchingUp), strings.Join(catchingUp, ", ")),
+		})
 	}
 	st := settings.Status{Rows: rows}
 	if state.LastError != "" {

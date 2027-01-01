@@ -3,6 +3,7 @@ package github
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -351,4 +352,236 @@ func TestSyncPassEndToEnd(t *testing.T) {
 	require.NoError(t, syncPass(ctx, deps, cli, cfg))
 	_, err = sink.GitHubEventID(ctx, "bluesky-social/diderot/pull/68")
 	require.ErrorIs(t, err, events.ErrEventNotFound)
+}
+
+func TestSyncPassMultiTickCursorResumption(t *testing.T) {
+	ctx := context.Background()
+	pool, err := pgxpool.New(ctx, testdb.URL(t, "connector_github"))
+	require.NoError(t, err)
+	t.Cleanup(pool.Close)
+	_, err = pool.Exec(ctx, `TRUNCATE events, source_state RESTART IDENTITY CASCADE`)
+	require.NoError(t, err)
+
+	origCap := maxPagesPerStream
+	maxPagesPerStream = 1
+	t.Cleanup(func() { maxPagesPerStream = origCap })
+
+	now := time.Now().UTC().Truncate(time.Second)
+	tNewest := now.Add(-10 * time.Minute)
+	tOlder := now.Add(-40 * time.Minute)
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Query     string         `json:"query"`
+			Variables map[string]any `json:"variables"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case strings.Contains(req.Query, "hasDiscussionsEnabled"):
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"data": map[string]any{
+					"repository": map[string]any{"isPrivate": false, "hasDiscussionsEnabled": false},
+				},
+			})
+		case strings.Contains(req.Query, "pullRequests("):
+			after, _ := req.Variables["after"].(string)
+			if after == "" {
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"data": map[string]any{
+						"repository": map[string]any{
+							"pullRequests": map[string]any{
+								"pageInfo": map[string]any{"hasNextPage": true, "endCursor": "page2-cursor"},
+								"nodes": []map[string]any{{
+									"number": 101, "title": "Newest PR", "body": "Page 1 PR body.",
+									"url": "https://github.com/org/big/pull/101", "state": "MERGED",
+									"createdAt": tNewest.Add(-time.Hour), "updatedAt": tNewest,
+									"author": map[string]any{"__typename": "User", "login": "alice"},
+									"labels": map[string]any{"nodes": []any{}}, "files": map[string]any{"nodes": []any{}},
+									"comments": map[string]any{"nodes": []any{}}, "reviews": map[string]any{"nodes": []any{}},
+								}},
+							},
+						},
+					},
+				})
+				return
+			}
+			require.Equal(t, "page2-cursor", after)
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"data": map[string]any{
+					"repository": map[string]any{
+						"pullRequests": map[string]any{
+							"pageInfo": map[string]any{"hasNextPage": false, "endCursor": ""},
+							"nodes": []map[string]any{{
+								"number": 100, "title": "Older PR", "body": "Page 2 PR body.",
+								"url": "https://github.com/org/big/pull/100", "state": "MERGED",
+								"createdAt": tOlder.Add(-time.Hour), "updatedAt": tOlder,
+								"author": map[string]any{"__typename": "User", "login": "bob"},
+								"labels": map[string]any{"nodes": []any{}}, "files": map[string]any{"nodes": []any{}},
+								"comments": map[string]any{"nodes": []any{}}, "reviews": map[string]any{"nodes": []any{}},
+							}},
+						},
+					},
+				},
+			})
+		case strings.Contains(req.Query, "issues("):
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"data": map[string]any{
+					"repository": map[string]any{
+						"issues": map[string]any{
+							"pageInfo": map[string]any{"hasNextPage": false, "endCursor": ""},
+							"nodes":    []any{},
+						},
+					},
+				},
+			})
+		default:
+			http.Error(w, "unexpected query", http.StatusBadRequest)
+		}
+	}))
+	t.Cleanup(srv.Close)
+
+	sink := events.NewDBSink(pool, prometheus.NewRegistry())
+	deps := (source.Deps{Pool: pool, Sink: sink}).For(ConnectorName)
+	c := Connector{HTTP: srv.Client(), BaseURL: srv.URL}
+	resolved := settings.NewResolved(ConnectorName, settings.Values{
+		FieldRepos: []string{"org/big"},
+	}, map[string]string{FieldToken: "ghp_test_token"})
+	cli, err := c.NewClient(resolved)
+	require.NoError(t, err)
+	cfg := syncConfig{Repos: []string{"org/big"}, LookbackDays: 30}
+
+	// Tick 1: hits page cap after page 1, saves cursor & PendingMax, does not advance watermark.
+	require.NoError(t, syncPass(ctx, deps, cli, cfg))
+	_, err = sink.GitHubEventID(ctx, "org/big/pull/101")
+	require.NoError(t, err)
+	_, err = sink.GitHubEventID(ctx, "org/big/pull/100")
+	require.ErrorIs(t, err, events.ErrEventNotFound)
+
+	var st syncState
+	found, err := deps.State.Get(ctx, syncStateKey, &st)
+	require.NoError(t, err)
+	require.True(t, found)
+	require.Equal(t, "page2-cursor", st.Repos["org/big"].PRResume.Cursor)
+	require.True(t, st.Repos["org/big"].PRWatermark.IsZero())
+	require.True(t, st.Repos["org/big"].PRResume.PendingMax.Equal(tNewest))
+
+	// Status surfaces catch-up progress cleanly.
+	status, err := c.Status(ctx, deps)
+	require.NoError(t, err)
+	var sawCatchUp bool
+	for _, row := range status.Rows {
+		if row.Label == "Catch-up in progress" && strings.Contains(fmt.Sprint(row.Value), "org/big") {
+			sawCatchUp = true
+		}
+	}
+	require.True(t, sawCatchUp, "expected Catch-up in progress status row, got %+v", status.Rows)
+
+	// Tick 2: resumes at page2-cursor, indexes PR #100, promotes watermark to PendingMax (tNewest), clears resume.
+	require.NoError(t, syncPass(ctx, deps, cli, cfg))
+	_, err = sink.GitHubEventID(ctx, "org/big/pull/100")
+	require.NoError(t, err)
+
+	found, err = deps.State.Get(ctx, syncStateKey, &st)
+	require.NoError(t, err)
+	require.True(t, found)
+	require.Empty(t, st.Repos["org/big"].PRResume.Cursor)
+	require.True(t, st.Repos["org/big"].PRWatermark.Equal(tNewest))
+}
+
+func TestSyncPassBackfillConsumedUpFrontEvenIfOneRepoFails(t *testing.T) {
+	ctx := context.Background()
+	pool, err := pgxpool.New(ctx, testdb.URL(t, "connector_github"))
+	require.NoError(t, err)
+	t.Cleanup(pool.Close)
+	_, err = pool.Exec(ctx, `TRUNCATE events, source_state RESTART IDENTITY CASCADE`)
+	require.NoError(t, err)
+
+	now := time.Now().UTC().Truncate(time.Second)
+	var goodPRCalls int
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Query     string         `json:"query"`
+			Variables map[string]any `json:"variables"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		w.Header().Set("Content-Type", "application/json")
+		name, _ := req.Variables["name"].(string)
+		if name == "broken" {
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"errors": []map[string]any{{"message": "Could not resolve to a Repository"}},
+			})
+			return
+		}
+		switch {
+		case strings.Contains(req.Query, "hasDiscussionsEnabled"):
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"data": map[string]any{
+					"repository": map[string]any{"isPrivate": false, "hasDiscussionsEnabled": false},
+				},
+			})
+		case strings.Contains(req.Query, "pullRequests("):
+			goodPRCalls++
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"data": map[string]any{
+					"repository": map[string]any{
+						"pullRequests": map[string]any{
+							"pageInfo": map[string]any{"hasNextPage": false, "endCursor": ""},
+							"nodes": []map[string]any{{
+								"number": 5, "title": "Good PR", "body": "Healthy repo content.",
+								"url": "https://github.com/org/good/pull/5", "state": "OPEN",
+								"createdAt": now.Add(-2 * time.Hour), "updatedAt": now.Add(-time.Hour),
+								"author": map[string]any{"__typename": "User", "login": "alice"},
+								"labels": map[string]any{"nodes": []any{}}, "files": map[string]any{"nodes": []any{}},
+								"comments": map[string]any{"nodes": []any{}}, "reviews": map[string]any{"nodes": []any{}},
+							}},
+						},
+					},
+				},
+			})
+		case strings.Contains(req.Query, "issues("):
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"data": map[string]any{
+					"repository": map[string]any{
+						"issues": map[string]any{
+							"pageInfo": map[string]any{"hasNextPage": false, "endCursor": ""},
+							"nodes":    []any{},
+						},
+					},
+				},
+			})
+		}
+	}))
+	t.Cleanup(srv.Close)
+
+	sink := events.NewDBSink(pool, prometheus.NewRegistry())
+	deps := (source.Deps{Pool: pool, Sink: sink}).For(ConnectorName)
+	c := Connector{HTTP: srv.Client(), BaseURL: srv.URL}
+	resolved := settings.NewResolved(ConnectorName, settings.Values{
+		FieldRepos: []string{"org/good", "org/broken"},
+	}, map[string]string{FieldToken: "ghp_test_token"})
+	cli, err := c.NewClient(resolved)
+	require.NoError(t, err)
+	cfg := syncConfig{Repos: []string{"org/good", "org/broken"}, LookbackDays: 30}
+
+	// Request a backfill across all repos.
+	_, err = c.RequestBackfill(ctx, deps, settings.Values{"lookback_days": "365"})
+	require.NoError(t, err)
+
+	// Pass 1 fails on org/broken, but succeeds on org/good and consumes backfill_request.
+	err = syncPass(ctx, deps, cli, cfg)
+	require.Error(t, err)
+	require.Equal(t, 1, goodPRCalls)
+
+	var bf backfillRequest
+	_, err = deps.State.Get(ctx, backfillRequestKey, &bf)
+	require.NoError(t, err)
+	require.True(t, bf.RequestedAt.IsZero(), "backfill_request should be cleared up front so broken repo does not force repeated backfills")
+
+	var st syncState
+	_, err = deps.State.Get(ctx, syncStateKey, &st)
+	require.NoError(t, err)
+	require.False(t, st.Repos["org/good"].PRWatermark.IsZero(), "healthy repo should retain its watermark")
+	require.True(t, st.Repos["org/good"].BackfillCutoff.IsZero(), "healthy repo should clear its BackfillCutoff once caught up")
+	require.False(t, st.Repos["org/broken"].BackfillCutoff.IsZero(), "broken repo should keep its BackfillCutoff until it succeeds")
 }
