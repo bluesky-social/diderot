@@ -265,6 +265,25 @@ func TestValidateGitHubAppFields(t *testing.T) {
 		FieldInstallationID: " 987654 ",
 	})
 	require.NoError(t, err)
+
+	// Partial App settings while a PAT is still set fall back to the PAT so
+	// operators can stage DIDEROT_GITHUB_PRIVATE_KEY or App IDs without downtime.
+	partialWithPAT := settings.NewResolved(ConnectorName, settings.Values{
+		FieldAppID: "123456",
+		FieldRepos: []string{"org/repo"},
+	}, map[string]string{FieldToken: "ghp_active"})
+	cli, err := c.NewClient(partialWithPAT)
+	require.NoError(t, err)
+	require.Equal(t, "access token", cli.AuthMode())
+
+	// Partial App settings with no PAT return a specific App configuration error.
+	partialNoPAT := settings.NewResolved(ConnectorName, settings.Values{
+		FieldAppID: "123456",
+		FieldRepos: []string{"org/repo"},
+	}, nil)
+	_, err = c.NewClient(partialNoPAT)
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "DIDEROT_GITHUB_PRIVATE_KEY")
 }
 
 func TestSecondaryRateLimit403WithRetryAfter(t *testing.T) {

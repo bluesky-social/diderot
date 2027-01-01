@@ -250,10 +250,7 @@ func (c Connector) NewClient(r settings.Resolved) (*Client, error) {
 	privateKey := strings.TrimSpace(r.Secret(FieldPrivateKey))
 	token := strings.TrimSpace(r.Secret(FieldToken))
 
-	if appID != "" || instID != "" || privateKey != "" {
-		if appID == "" || instID == "" || privateKey == "" {
-			return nil, errors.New("github: GitHub App authentication requires app_id, installation_id, and private_key (DIDEROT_GITHUB_PRIVATE_KEY)")
-		}
+	if appID != "" && instID != "" && privateKey != "" {
 		if !numericIDRE.MatchString(appID) || !numericIDRE.MatchString(instID) {
 			return nil, errors.New("github: app_id and installation_id must be positive integers")
 		}
@@ -262,15 +259,17 @@ func (c Connector) NewClient(r settings.Resolved) (*Client, error) {
 			HTTP:    c.HTTP,
 		}, appID, instID, privateKey)
 	}
-
-	if token == "" {
-		return nil, errNoToken
+	if token != "" {
+		return NewClient(ClientConfig{
+			BaseURL: baseURL,
+			Token:   token,
+			HTTP:    c.HTTP,
+		}), nil
 	}
-	return NewClient(ClientConfig{
-		BaseURL: baseURL,
-		Token:   token,
-		HTTP:    c.HTTP,
-	}), nil
+	if appID != "" || instID != "" || privateKey != "" {
+		return nil, errors.New("github: GitHub App authentication requires app_id, installation_id, and private_key (DIDEROT_GITHUB_PRIVATE_KEY)")
+	}
+	return nil, errNoToken
 }
 
 // Test verifies authentication (PAT or GitHub App installation token minting)
