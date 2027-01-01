@@ -421,7 +421,7 @@ func (s *DBSink) upsertTx(ctx context.Context, e Event, sideWrite SideWrite) (Up
 	if e.EmbeddingText != "" {
 		chunkInput = e.EmbeddingText
 	}
-	chunks := chunk.Chunk(chunkInput)
+	chunks := chunk.Split(chunkInput)
 	if len(chunks) == 0 {
 		// Shouldn't happen after validate() rejected empty Body, but
 		// belt-and-suspenders: an empty body would leave the row with
@@ -780,7 +780,17 @@ func (s *DBSink) upsertTx(ctx context.Context, e Event, sideWrite SideWrite) (Up
 		oldChunkIDs = ids
 	}
 
-	if err := insertChunks(ctx, tx, eventID, chunks, e.ContextPrefix, e.OccurredAt); err != nil {
+	if chunksDirty {
+		if _, err := tx.Exec(ctx, `
+			UPDATE event_chunks
+			   SET search_tsv = diderot_chunk_tsv($2, context_prefix, content)
+			 WHERE event_id = $1 AND kind <> 'text'
+		`, eventID, e.Title); err != nil {
+			return UpsertResult{}, nil, fmt.Errorf("events: refresh attachment search vectors: %w", err)
+		}
+	}
+
+	if err := insertChunks(ctx, tx, eventID, chunks, e.Title, e.ContextPrefix, e.OccurredAt); err != nil {
 		return UpsertResult{}, nil, err
 	}
 
@@ -1082,28 +1092,56 @@ func (s *DBSink) ExternalIDs(ctx context.Context, source string) ([]string, erro
 // insertChunks writes the new chunk rows for an event. Called inside
 // an open tx. Uses a single parameterized insert with per-chunk rows;
 // arg count stays well within pgx's 65k limit for any realistic event.
-// contextPrefix is the same for every chunk in the event ("" = NULL
-// stored). occurredAt is the parent event's SOURCE recency
-// (events.occurred_at) — the insert stamps the denormalized
+// Each chunk combines eventContextPrefix with its optional Markdown
+// heading breadcrumb ("" = NULL stored). occurredAt is the parent event's
+// SOURCE recency (events.occurred_at) — the insert stamps the denormalized
 // event_chunks.occurred_at from it so the embed claim queue can order
 // by recency without a JOIN, and so re-ingest/re-chunk always rebuilds
 // from source recency rather than a processing timestamp. Both the
 // events row and these chunks are written in the same tx, so they
 // can't drift.
-func insertChunks(ctx context.Context, tx pgx.Tx, eventID int64, chunks []string, contextPrefix string, occurredAt time.Time) error {
-	var prefixArg any
-	if contextPrefix != "" {
-		prefixArg = contextPrefix
+func insertChunks(ctx context.Context, tx pgx.Tx, eventID int64, chunks []chunk.Piece, eventTitle, eventContextPrefix string, occurredAt time.Time) error {
+	contents := make([]string, len(chunks))
+	prefixes := make([]*string, len(chunks))
+	for i, c := range chunks {
+		contents[i] = c.Content
+		if p := combineContextPrefix(eventContextPrefix, c.HeadingPath); p != "" {
+			prefixes[i] = &p
+		}
 	}
 	_, err := tx.Exec(ctx, `
-		INSERT INTO event_chunks (event_id, chunk_idx, content, context_prefix, occurred_at)
-		SELECT $1, (t.ordinality - 1)::int, t.content, $2, $3
-		  FROM unnest($4::text[]) WITH ORDINALITY AS t(content, ordinality)
-	`, eventID, prefixArg, occurredAt, chunks)
+		INSERT INTO event_chunks (event_id, chunk_idx, content, context_prefix, occurred_at, search_tsv)
+		SELECT $1, (t.ordinality - 1)::int, t.content, t.prefix, $2,
+		       diderot_chunk_tsv($5, t.prefix, t.content)
+		  FROM unnest($3::text[], $4::text[]) WITH ORDINALITY AS t(content, prefix, ordinality)
+	`, eventID, occurredAt, contents, prefixes, eventTitle)
 	if err != nil {
 		return fmt.Errorf("events: insert chunks: %w", err)
 	}
 	return nil
+}
+
+// combineContextPrefix merges an event-level context prefix with a chunk's
+// Markdown heading breadcrumb without duplicating the page title when the
+// event prefix already ends with the H1 heading.
+func combineContextPrefix(base, headingPath string) string {
+	switch {
+	case headingPath == "":
+		return base
+	case base == "":
+		return headingPath
+	}
+	// If headingPath starts with an H1 that base already ends with
+	// (e.g. base="Notion page: Architecture", headingPath="Architecture > Storage"),
+	// join on " > " without repeating "Architecture".
+	if first, rest, ok := strings.Cut(headingPath, " > "); ok {
+		if strings.HasSuffix(base, first) {
+			return base + " > " + rest
+		}
+	} else if strings.HasSuffix(base, headingPath) {
+		return base
+	}
+	return base + " > " + headingPath
 }
 
 // scanIDs pulls bigint ids out of a pgx.Rows and converts them to

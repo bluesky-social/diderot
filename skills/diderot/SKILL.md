@@ -74,8 +74,13 @@ Omit `sources` when unsure; agreement across sources is worth having.
 {"question":"why the ingest service switched its endpoint from http to https","sources":["agent_session","slack"],"top_k":10}
 ```
 
-- Write the question with distinctive terms and context. One-word queries
-  retrieve poorly.
+- Write the question with distinctive terms and context; exact identifiers
+  (`PLA-1337`, `SQLSTATE 40P01`, `DIDEROT_AUTH_MODE`), `"quoted phrases"`, and
+  descriptive phrasing all work well because retrieval fuses dense embeddings
+  with Postgres full-text search.
+- `channels` restricts `retrieve` to specific Slack or Discord channels (name
+  with or without `#`, channel ID, or link), using the same visibility rules as
+  `list`.
 - With `sources` omitted or listing multiple sources, `retrieve` ranks each
   source independently and returns up to `top_k` hits per source (default 5,
   maximum 10). With a single source, `top_k` defaults to 20 (maximum 50): use

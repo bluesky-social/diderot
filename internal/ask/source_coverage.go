@@ -51,6 +51,25 @@ func (c *sourceCoverage) searched(filter, all []string) []string {
 	if c.all {
 		return nil
 	}
+	return c.missingLocked(all)
+}
+
+// missing returns the sources from all that no whole-source search of the turn
+// has covered yet, without marking any new sources as covered (used for
+// channel-scoped searches that inspect only a subset of a source).
+func (c *sourceCoverage) missing(all []string) []string {
+	if c == nil {
+		return nil
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.all {
+		return nil
+	}
+	return c.missingLocked(all)
+}
+
+func (c *sourceCoverage) missingLocked(all []string) []string {
 	var missing []string
 	for _, name := range all {
 		if _, ok := c.covered[name]; !ok {

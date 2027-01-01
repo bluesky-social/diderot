@@ -45,7 +45,7 @@ func TestProtectedAndUnstampedScopes(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, scopes := range [][]string{nil, {}, {events.ScopePublic}, {events.ScopeUnstamped}} {
-		hits, err := retriever.dereference(ctx, []qdrantstore.Hit{{ChunkID: chunkID, EventID: protectedID}}, scopes)
+		hits, err := retriever.dereference(ctx, []qdrantstore.Hit{{ChunkID: chunkID, EventID: protectedID}}, scopes, listChannels{})
 		if err != nil || len(hits) != 0 {
 			t.Fatalf("SQL accepted ANN hit outside snapshot: scopes=%v hits=%v err=%v", scopes, hits, err)
 		}

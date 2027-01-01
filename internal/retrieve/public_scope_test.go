@@ -63,12 +63,12 @@ func TestInternetPublicScopeExcludesSlackThroughReclassification(t *testing.T) {
 			} {
 				result, err := retriever.Retrieve(ctx, Request{Question: question, Filters: Filters{AllowedScopes: []string{scope}}})
 				require.NoError(t, err)
-				if phase == "payload repair pending" && scope == events.ScopeChannel("CPUBLICSCOPE") {
-					require.Empty(t, result.Hits)
-				} else {
-					require.Len(t, result.Hits, 1, "scope=%s", scope)
-					require.Equal(t, wantID, result.Hits[0].EventID)
-				}
+				// Even before Qdrant payload repair finishes, hybrid retrieval
+				// enforces Postgres's authoritative scope: ScopePublic never
+				// leaks the reclassified Slack row, and ScopeChannel already
+				// finds it through the Postgres lexical leg (matching List).
+				require.Len(t, result.Hits, 1, "scope=%s", scope)
+				require.Equal(t, wantID, result.Hits[0].EventID)
 				listed, err := retriever.List(ctx, ListRequest{Sources: []string{"slack", "zendesk", "agent_session"}, AllowedScopes: []string{scope}})
 				require.NoError(t, err)
 				require.Len(t, listed.Hits, 1, "scope=%s", scope)

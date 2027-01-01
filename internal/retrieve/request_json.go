@@ -12,6 +12,7 @@ type RequestInput struct {
 	Question       string      `json:"question"`
 	Sources        []string    `json:"sources,omitempty"`
 	Actors         []string    `json:"actors,omitempty"`
+	Channels       []string    `json:"channels,omitempty"`
 	OccurredAfter  string      `json:"occurred_after,omitempty"`
 	OccurredBefore string      `json:"occurred_before,omitempty"`
 	TopK           json.Number `json:"top_k,omitempty"`
@@ -32,7 +33,7 @@ func RequestFromInput(in RequestInput, allowedScopes []string) (Request, error) 
 	req := Request{
 		Question: in.Question,
 		Filters: Filters{
-			Sources: in.Sources, Actors: in.Actors, AllowedScopes: allowedScopes,
+			Sources: in.Sources, Actors: in.Actors, Channels: in.Channels, AllowedScopes: allowedScopes,
 		},
 		TopK: topK,
 	}

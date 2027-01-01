@@ -19,10 +19,13 @@ in). Harness and inference provider
 are provenance, not separate session sources. Postgres is the source of truth;
 Qdrant holds the embedded chunks.
 
-**Retrieval is vector-only**: embed the question, ANN over Qdrant, cosine rank,
-dedup by `event_id` (`internal/retrieve/retrieve.go`, `internal/qdrantstore/`).
-There is no reranker, no `tsvector` column, and no lexical or fusion leg.
-Don't call retrieval "hybrid".
+**Retrieval is hybrid dense + lexical (RRF)**: embed the question and search
+Qdrant (cosine ANN) in parallel with a Postgres full-text (`event_chunks.search_tsv`
+GIN) query, fuse by `event_id` using Reciprocal Rank Fusion, and dereference
+from Postgres (`internal/retrieve/retrieve.go`, `internal/retrieve/lexical.go`,
+`internal/qdrantstore/`). There is no cross-encoder reranker. `retrieve` also
+supports `channels` filtering for Slack and Discord channels with the same
+visibility resolution as `list`.
 
 The Ask agent (`/v1/ask`, `@diderot` in Slack, the Discord bot, the MCP `ask`
 task) is an Eino loop that calls its model through the provider-native protocol
