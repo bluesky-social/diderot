@@ -283,12 +283,12 @@ func TestLexicalQueryUsesGINIndexUnderGenericPlan(t *testing.T) {
 	pool, _, _ := setupWorld(t)
 	ctx := context.Background()
 
-	// Seed 10,000 events + chunks so Postgres prefers the GIN index over Seq Scan.
+	// Seed 3,000 events + chunks so Postgres prefers the GIN index over Seq Scan.
 	if _, err := pool.Exec(ctx, `
 		WITH ins AS (
 			INSERT INTO events (source, external_id, occurred_at, body, raw, scope)
 			SELECT 'slack', 'C0GIN:' || i, now(), 'ordinary chatter message number ' || i, '{}'::jsonb, 'public'
-			  FROM generate_series(1, 10000) AS i
+			  FROM generate_series(1, 3000) AS i
 			RETURNING id, body, occurred_at
 		)
 		INSERT INTO event_chunks (event_id, chunk_idx, content, occurred_at, search_tsv)
