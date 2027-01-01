@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.5.0](https://github.com/bluesky-social/diderot/compare/v1.4.0...v1.5.0) (2027-01-01)
+
+
+### Features
+
+* **metrics:** export hybrid retrieval/FTS backfill metrics and attribute child MCP tool names ([#74](https://github.com/bluesky-social/diderot/issues/74)) ([0cc30d2](https://github.com/bluesky-social/diderot/commit/0cc30d2622466351d3928fd0a1eadb8d4f967ab5))
+
 ## [1.4.0](https://github.com/bluesky-social/diderot/compare/v1.3.0...v1.4.0) (2027-01-01)
 
 
