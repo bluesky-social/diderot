@@ -97,12 +97,15 @@ func ParseReferences(input string, linearTeams map[string]struct{}) []CorpusRefe
 		}
 		return false
 	}
-	add := func(start, end int, ref CorpusReference) {
+	addWithRole := func(start, end int, ref CorpusReference, role ReferenceRole) {
 		if start >= end || occupied(start, end) {
 			return
 		}
-		ref.Role = ReferencePrimary
+		ref.Role = role
 		matches = append(matches, match{start: start, end: end, ref: ref})
+	}
+	add := func(start, end int, ref CorpusReference) {
+		addWithRole(start, end, ref, ReferencePrimary)
 	}
 
 	// Parse complete URLs first. urlx handles markdown/Slack wrappers and
@@ -144,7 +147,10 @@ func ParseReferences(input string, linearTeams map[string]struct{}) []CorpusRefe
 			continue
 		}
 		if pageID, ok := parseNotionURL(rawURL); ok {
-			add(start, end, CorpusReference{Kind: ReferenceNotionPage, Value: pageID, Raw: rawURL})
+			// Notion URLs can point to external workspaces or pages outside
+			// managed roots; resolve them verbatim when readable in the corpus
+			// without blocking Ask from searching or using web_fetch otherwise.
+			addWithRole(start, end, CorpusReference{Kind: ReferenceNotionPage, Value: pageID, Raw: rawURL}, ReferenceSupporting)
 		}
 	}
 

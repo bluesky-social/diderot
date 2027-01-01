@@ -242,8 +242,9 @@ func (s *corpusTaskStore) create(requestCtx context.Context, lease CorpusAskLeas
 }
 
 func (s *corpusTaskStore) run(ctx context.Context, runner CorpusAskRunner, notifier AskInvocationNotifier, task *storedCorpusTask, sessionID uuid.UUID, input askMCPInput) {
-	emitter := s.newStatusEmitter(ctx, task.owner, task.descriptor.TaskID)
+	emitter, stopStatus := s.newStatusEmitter(ctx, task.owner, task.descriptor.TaskID)
 	result, err := runMCPAsk(ctx, runner, notifier, task.owner, scopesFromContext(ctx), sessionID, input, emitter)
+	stopStatus()
 	now := s.now().UTC()
 	defer s.removeCancel(task.descriptor.TaskID)
 	if TurnCancelled(ctx) {
@@ -476,33 +477,69 @@ func (b *memoryCorpusTaskBackend) Get(_ context.Context, owner, taskID string) (
 	return cloneStoredCorpusTask(task), nil
 }
 
-// newStatusEmitter returns a StatusEmitter that records human-readable tool
-// progress into mcp_tasks.status_message for tasks/get polling clients. Updates
-// are best-effort, deduplicated, and rate-limited so parallel tool bursts never
-// hammer Postgres or slow down a turn.
-func (s *corpusTaskStore) newStatusEmitter(ctx context.Context, owner, taskID string) StatusEmitter {
+// newStatusEmitter returns a non-blocking StatusEmitter backed by a single
+// background writer goroutine with latest-wins coalescing. Tool wrappers never
+// wait on Postgres, concurrent bursts collapse cleanly to the newest message,
+// and calling stop waits for the writer to exit before terminal Finish runs.
+func (s *corpusTaskStore) newStatusEmitter(ctx context.Context, owner, taskID string) (StatusEmitter, func()) {
+	ch := make(chan string, 1)
+	done := make(chan struct{})
 	var (
 		mu      sync.Mutex
+		closed  bool
 		lastMsg string
 	)
-	return func(update StatusUpdate) {
+
+	go func() {
+		defer close(done)
+		defer worker.Recover(slog.Default(), "mcp-task-status-writer")
+		for msg := range ch {
+			if ctx.Err() != nil {
+				return
+			}
+			updateCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+			_ = s.backend.UpdateStatus(updateCtx, owner, taskID, msg, s.now().UTC())
+			cancel()
+		}
+	}()
+
+	emitter := func(update StatusUpdate) {
 		msg := formatTaskStatusMessage(update)
 		if msg == "" {
 			return
 		}
 		mu.Lock()
-		if msg == lastMsg {
-			mu.Unlock()
+		defer mu.Unlock()
+		if closed || msg == lastMsg {
 			return
 		}
 		lastMsg = msg
-		now := s.now().UTC()
-		mu.Unlock()
-
-		updateCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
-		defer cancel()
-		_ = s.backend.UpdateStatus(updateCtx, owner, taskID, msg, now)
+		// Latest-wins non-blocking enqueue: drop any unread older status so
+		// tool execution is never delayed by Postgres latency.
+		select {
+		case ch <- msg:
+		default:
+			select {
+			case <-ch:
+			default:
+			}
+			select {
+			case ch <- msg:
+			default:
+			}
+		}
 	}
+
+	stop := func() {
+		mu.Lock()
+		if !closed {
+			closed = true
+			close(ch)
+		}
+		mu.Unlock()
+		<-done
+	}
+	return emitter, stop
 }
 
 func formatTaskStatusMessage(u StatusUpdate) string {
@@ -521,12 +558,15 @@ func formatTaskStatusMessage(u StatusUpdate) string {
 		}
 		sb.WriteString(detail)
 	}
-	if u.State == StatusComplete {
+	switch u.State {
+	case StatusComplete:
 		if out := strings.TrimSpace(u.Output); out != "" {
 			sb.WriteString(" (")
 			sb.WriteString(out)
 			sb.WriteByte(')')
 		}
+	case StatusError:
+		sb.WriteString(" (failed)")
 	}
 	return stripNUL(sb.String())
 }

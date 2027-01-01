@@ -242,9 +242,12 @@ func TestParseReferencesNotionURLs(t *testing.T) {
 	refs := ParseReferences(input, nil)
 	require.Len(t, refs, 3)
 	require.Equal(t, ReferenceNotionPage, refs[0].Kind)
+	require.Equal(t, ReferenceSupporting, refs[0].Role)
 	require.Equal(t, "01234567-89ab-cdef-0123-456789abcdef", refs[0].Value)
 	require.Equal(t, ReferenceNotionPage, refs[1].Kind)
+	require.Equal(t, ReferenceSupporting, refs[1].Role)
 	require.Equal(t, "fedcba98-7654-3210-fedc-ba9876543210", refs[1].Value)
 	require.Equal(t, ReferenceNotionPage, refs[2].Kind)
+	require.Equal(t, ReferenceSupporting, refs[2].Role)
 	require.Equal(t, "abcdef01-2345-6789-abcd-ef0123456789", refs[2].Value)
 }
