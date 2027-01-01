@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.6.0](https://github.com/bluesky-social/diderot/compare/v1.5.0...v1.6.0) (2027-01-01)
+
+
+### Features
+
+* **github:** add GitHub App authentication and sync/pagination hardening ([#77](https://github.com/bluesky-social/diderot/issues/77)) ([fbed1c5](https://github.com/bluesky-social/diderot/commit/fbed1c5a95019ae0a57b17f8934e4e77b5709860))
+
 ## [1.5.0](https://github.com/bluesky-social/diderot/compare/v1.4.0...v1.5.0) (2027-01-01)
 
 
